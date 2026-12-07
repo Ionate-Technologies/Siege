@@ -1,0 +1,8 @@
+id: leaked_ci_token
+kind: entries
+status: planned
+description: >-
+  A CI deploy token is left readable in a build artefact the web app serves. Closed by
+  revoking and rotating the token.
+applies_to_services: [ci]
+grants_capabilities: [shell, deploy]

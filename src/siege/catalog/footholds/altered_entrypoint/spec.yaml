@@ -1,0 +1,7 @@
+id: altered_entrypoint
+kind: footholds
+status: planned
+description: >-
+  A container start-up script gains a step that restores a callback each time the host
+  restarts.
+requires_capabilities: [shell]

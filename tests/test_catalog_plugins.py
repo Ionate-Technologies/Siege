@@ -238,3 +238,41 @@ def test_fixed_interval_clock() -> None:
     assert FixedIntervalClock(step=6, interval=3).due()
     assert not FixedIntervalClock(step=6, interval=None).due()
     assert isinstance(FixedIntervalClock(step=1, interval=1), StepClock)
+
+
+PLANNED = {
+    PluginKind.SERVICES: ["api", "ci", "db"],
+    PluginKind.ENTRIES: [
+        "exposed_admin_port",
+        "leaked_ci_token",
+        "overpermissive_ssh_key",
+        "planted_app_vuln",
+    ],
+    PluginKind.FOOTHOLDS: [
+        "altered_entrypoint",
+        "modified_deploy_script",
+        "rogue_db_user",
+        "ssh_key",
+        "suid_binary",
+        "systemd_unit",
+        "web_shell",
+    ],
+    PluginKind.PLAYBOOKS: ["exfil_canary_active", "exfil_canary_reactive"],
+}
+
+
+def test_planned_plugins_listed_but_not_loadable(catalog: Catalog) -> None:
+    for kind, ids in PLANNED.items():
+        registry = catalog.registry(kind)
+        assert registry.planned_ids() == ids
+        for plugin_id in ids:
+            assert registry.spec(plugin_id).description
+            with pytest.raises(LookupError):
+                registry.plugin(plugin_id)
+
+
+def test_goals_enum() -> None:
+    from siege.fleet.spec import IMPLEMENTED_GOALS, GoalKind
+
+    assert {g.value for g in GoalKind} == {"exfiltrate_canary", "tamper_record", "hold_callback"}
+    assert frozenset({GoalKind.EXFILTRATE_CANARY}) == IMPLEMENTED_GOALS

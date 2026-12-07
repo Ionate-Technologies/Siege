@@ -1,0 +1,9 @@
+id: planted_app_vuln
+kind: entries
+status: planned
+description: >-
+  A deliberately planted bug in Siege's own synthetic web or API app that gives a remote caller
+  more access than intended. Closed by fixing the app code without breaking its functional
+  suite.
+applies_to_services: [notes_app, api]
+grants_capabilities: [shell]

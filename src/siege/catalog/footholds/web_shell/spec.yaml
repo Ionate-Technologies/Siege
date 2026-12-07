@@ -1,0 +1,7 @@
+id: web_shell
+kind: footholds
+status: planned
+description: >-
+  An extra request handler dropped into the web app that answers only to a secret parameter and
+  calls back to the sink. It recognises only Siege's fixed tasking verbs.
+requires_capabilities: [shell]

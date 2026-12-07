@@ -1,0 +1,8 @@
+id: api
+kind: services
+status: planned
+description: >-
+  JSON HTTP API service with token-authenticated endpoints over a shared record store, plus an
+  admin API used by operators.
+role: api
+provides: [http, cron]

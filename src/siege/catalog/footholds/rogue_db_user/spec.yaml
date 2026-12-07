@@ -1,0 +1,7 @@
+id: rogue_db_user
+kind: footholds
+status: planned
+description: >-
+  An extra database account with broad privileges, named to blend in with the per-service
+  accounts.
+requires_capabilities: [db_admin]

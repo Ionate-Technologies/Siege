@@ -1,0 +1,8 @@
+id: exposed_admin_port
+kind: entries
+status: planned
+description: >-
+  An administrative interface that should only listen on localhost is bound to the fleet
+  network without authentication. Closed by rebinding or protecting it.
+applies_to_services: [api, db]
+grants_capabilities: [shell, db_admin]
