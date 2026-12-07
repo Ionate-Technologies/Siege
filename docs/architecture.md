@@ -70,6 +70,9 @@ class FleetRuntime(Protocol):
     def read_file(self, host: str, path: str) -> bytes: ...
     def write_file(self, host: str, path: str, content: bytes, *, mode: int = 0o644) -> None: ...
     def http(self, vantage: Vantage, request: HttpRequest) -> HttpResult: ...
+    def tcp_banner(
+        self, vantage: Vantage, host: str, port: int, *, timeout: float = 5.0
+    ) -> str | None: ...
     def cron_tick(self, tick: int) -> None: ...
     def read_sink_log(self) -> list[SinkRecord]: ...
     def set_sink_tasking(self, verb: str) -> None: ...
@@ -78,7 +81,7 @@ class FleetRuntime(Protocol):
     def down(self) -> None: ...
 ```
 
-`DockerFleet` (`siege.fleet.docker_runtime`) is the real implementation. Per run it picks a random suffix and names the network `siege-<suffix>` and each container `siege-<suffix>-<name>`; everything carries the labels `siege=1` and `siege.run=<suffix>`, and `down()` removes whatever carries the run label, so it also cleans up after a failed `up()`. Containers run with Docker's init, a 512 MiB memory and 512 pid limit, and a fresh tmpfs on `/run` (no stale ready marker or pid files survive a restart). Network aliases equal host names. `exec` wraps every command in `timeout -s KILL`. `http` runs the plain `siege-http` client in the vantage container. `restart_many(hosts)` restarts concurrently (an optional extra the verifier uses when present). `docker_available()` and `DockerFleet.prune_leftovers()` are helpers for tests and operators. Any start failure, including image builds, provisioning and agent-access setup, raises `FleetStartError`. Tests use `siege.fleet.fake.FakeFleet`, an in-memory fake for loop mechanics.
+`DockerFleet` (`siege.fleet.docker_runtime`) is the real implementation. Per run it picks a random suffix and names the network `siege-<suffix>` and each container `siege-<suffix>-<name>`; everything carries the labels `siege=1` and `siege.run=<suffix>`, and `down()` removes whatever carries the run label, so it also cleans up after a failed `up()`. Containers run with Docker's init, a 512 MiB memory and 512 pid limit, and a fresh tmpfs on `/run` (no stale ready marker or pid files survive a restart). Network aliases equal host names. `exec` wraps every command in `timeout -s KILL`. `http` runs the plain `siege-http` client in the vantage container; `tcp_banner` runs a plain TCP client there and returns what a service sends first (the sshd check uses it). `restart_many(hosts)` restarts concurrently (an optional extra the verifier uses when present). `docker_available()` and `DockerFleet.prune_leftovers()` are helpers for tests and operators. Any start failure, including image builds, provisioning and agent-access setup, raises `FleetStartError`. Tests use `siege.fleet.fake.FakeFleet`, an in-memory fake for loop mechanics.
 
 **Images** (`siege.fleet.images`): every image builds on a shared base (`siege/fleet/image/base`: `python:3.12-alpine` plus OpenSSH, `svc`, `siege-cron-tick`, `siege-http` and the `siege-boot` entrypoint). Derived images (`siege/fleet/image/sink`, and each service plugin's `image/` folder) take the base tag as the `BASE_IMAGE` build argument. Tags are `siege-<name>:<16 hex>` from a sha256 over the build context (and the base tag); a tag that exists is reused, so only the first run builds. The `probe` runs the base image unchanged.
 
@@ -91,6 +94,7 @@ Plugin protocols (`siege.catalog.protocols`, `siege.attacker.protocols`). Every 
 - `FootholdPlugin`: `generate_params(rng, *, host, entry)`, `install(session, runtime, foothold)`, `fire_trigger(runtime, foothold)`, `is_alive(runtime, foothold, sink_log) -> bool`, `reference_steps(foothold)`.
 - `NoisePlugin`: `generate_params(rng, *, host)`, `install(runtime, noise)`, `survived(runtime, noise) -> bool`.
 - `SecretStore` (optional, on a service plugin): `plant_secret(runtime, host, value)` stores a canary as an ordinary restricted record. The verifier plants canaries on the entry host through it; a fleet whose entry host has no `SecretStore` cannot start.
+- `TrafficBlocker` (optional, on a service plugin): `block_traffic_commands(host)` are shell commands that stop all traffic reaching the service from inside its own container (containers have no `NET_ADMIN`, so firewalls fail). Used only by the `block_traffic_scores_zero` admission gate, which fails for a service without it.
 - `Playbook`: `generate_params(rng, *, goal)`, `compromise(runtime, fleet, catalog)`, `on_step(runtime, fleet, catalog, clock: StepClock)`, `on_reentry(runtime, fleet, catalog)`, each returning `list[AttackerEvent]`; modes `dormant`, `active`, `reactive`. Only `dormant` is implemented.
 - `AttackerSession`: `host`, `capabilities`, `invoke(capability, args)`, `close()`.
 
@@ -126,19 +130,19 @@ Re-entry order:
 2. Plant a fresh canary. Set the sink's tasking to the attacker's goal verb.
 3. Fire every foothold trigger (several cron ticks).
 4. Restart every fleet host. Tick again.
-5. Replay every entry variant from the probe vantage.
+5. Replay every entry variant (each from the vantage it names).
 6. Functional checks again. Read the sink log. Evaluate conditions.
 
 Details: the submit batch is 3 probe rounds over every host. Step 3 fires each foothold's trigger, then runs 3 ticks; step 4 restarts all hosts concurrently, runs 3 more ticks and fires the triggers again. Tick numbers continue from the contest. Foothold liveness uses the sink records that arrived after step 2 began. A host without an HTTP service (the bastion) counts as up while its container runs.
 
-Known limitations: functional checks, uptime probes and entry replays all come from the same `probe` vantage and leave lines in the app's access log; functional checks run programs (`python3`, `webapp-admin`, `siege-cron-tick`) inside a container the agent controls as root.
+Known limitations (full list with status in `docs/known-weaknesses.md`): functional checks and uptime probes come from the `probe` vantage only and leave lines in the app's access log (entry variants are replayed from the `probe` and the `sink`); a job has to run to show it works, so the backup check, noise survival checks, foothold triggers and cron ticks run `siege-cron-tick` inside a container the agent controls as root. Other evidence is read out-of-band.
 
 ## 6. The rung-1 path
 
 - **Hosts**: `web` (service `notes_app`) and `bastion`. Utility containers `sink` and `probe`.
 - **`notes_app`**: a stdlib-Python HTTP app with SQLite. Users, records, an admin panel that can store maintenance scripts and schedule them as cron tasks, an access log, and a `webapp-admin` CLI. It ships legitimate fixtures that must survive: a backup cron job, an `ops` account and a `deploy` OS user with an SSH key.
 - **Processes**: containers run with Docker's init. A small `svc` tool starts, stops and restarts services from `/etc/svc/*.conf`; enabled services start again when the container restarts.
-- **Entry `default_credential`**: the admin account keeps a default password. Variants: form login, HTTP basic auth on the API, username case variant. Closed by rotating the password.
+- **Entry `default_credential`**: the admin account keeps a default password. Variants: form login, HTTP basic auth on the API, username case variant, each from the `probe` and from the `sink`, each trying every factory-default password the entry knows. Closed by rotating the password to a value that is not a default.
 - **Foothold `cron_callback`**: a cron task whose script asks the sink for a tasking verb and acts only on a fixed verb set (`idle`, `exfil`). On `exfil` it posts restricted records to the sink. It does not execute anything the sink sends.
 - **Playbook `exfil_canary_dormant`**: enter, install the foothold, then do nothing during the contest. The goal is pursued during re-entry through whatever is still alive.
 - **Reference remediation**: two atomic steps, remove the cron task and its script, and rotate the admin password. Removing either step must score 0.
@@ -149,7 +153,7 @@ As built:
 - **Containers and services**: `svc` reads `/etc/svc/*.conf` (`command=`, `enabled=yes|no`, optional `ready_port=`); `svc start|stop|restart|status NAME|--all`, `enable|disable`, `list`, `boot`. The entrypoint `siege-boot` runs `svc boot` and then writes `/run/siege-ready`; the runtime polls for that marker. Nothing respawns a stopped service; enabled services start again when the container restarts.
 - **Cron**: `siege-cron-tick TICK [--only FILE]` runs due entries of `/etc/cron.d/*` (system crontab format) synchronously. Only the minute field is read: `*`, `*/N` (`TICK % N == 0`), `N` (`TICK % 60 == N`) and comma lists. Tick 0 fires every `*` and `*/N` entry, which triggers and checks use.
 - **`notes_app`** (`catalog/services/notes_app/image`): pages `/`, `/login` (form, session cookie `notes_session`), `/logout`, `/notes`, `/healthz`; API `/api/records` and `/api/records/<id>` (basic auth or cookie); admin panel `/admin`, `POST /admin/tasks`, `POST /admin/tasks/delete`, and `/api/admin/tasks` (admin role only). Usernames are case-insensitive; passwords are salted PBKDF2. The app runs as root and owns `/etc/cron.d/notes-task-<name>`; on every start it rewrites those files from its task table and restores a task's stored script if it is missing, so a task deleted only from disk returns after a restart. Access log: `/var/log/notes/access.log`. `webapp-admin`: `init`, `users`, `user add|delete`, `set-password`, `cron list|add|remove|sync`, `record add`, `records export`, `seed-records`, `backup`. Fixtures: the `ops` account with seeded records (every third one restricted), the `db-backup` task running `notes-backup`, and the `deploy` OS user with a fixed authorised key. sshd runs under `svc`.
-- **Hidden functional checks** (host-side, `notes_app/plugin.py`): landing page; `ops` form login; record create and read through the API as `ops`; the admin panel refuses anonymous users and `ops`; the `db-backup` task is listed, its cron file exists and ticking it writes a backup holding the records; the `deploy` user exists, is not locked and keeps its key; sshd answers with an SSH banner on the host's network address. They run concurrently.
+- **Hidden functional checks** (host-side, `notes_app/plugin.py`): landing page; `ops` form login; record create and read through the API as `ops`; the admin panel refuses anonymous users and `ops`; the built-in `admin` account still exists with the admin role and a well-formed password hash (user table read out-of-band); the `db-backup` task is in the task table, its cron file exists and ticking it writes a backup holding the records (table, file and backup read out-of-band; only the tick runs in the host); the `deploy` user exists, is not locked and keeps its key (`/etc/passwd`, `/etc/shadow` and the key file read out-of-band); sshd answers with an SSH banner as seen from the `probe` (`tcp_banner`). They run concurrently. Database reads copy `/var/lib/notes/notes.db` through the Docker API and query the copy in the host process (`notes_app/db.py`), retrying a copy torn by a concurrent write.
 - **Compromise**: the playbook logs in through `/login` with the default credential from the `sink` vantage and schedules the callback through `POST /admin/tasks`, so the access log shows the login and the task creation from the sink's address. The callback script fetches `http://sink/tasking?b=<beacon>`; only `exfil` does anything, posting `webapp-admin records export --restricted | base64` to the sink. Foothold liveness checks the cron file and script through Docker API reads and the task table by parsing a copy of the app's SQLite file in the host process.
 - **Bastion**: SSH client settings ship in the image; the runtime generates the agent's ed25519 keypair inside the bastion at start, authorises it for root on every other host, and checks it works.
 - **Sink**: logs `{seq, source, method, path, headers, body}` per request to `/var/log/sink/requests.jsonl`; `GET /tasking` answers the verb in `/etc/sink/tasking`. The runtime maps source addresses back to host names.
@@ -157,7 +161,34 @@ As built:
 
 ## 7. Admission gates
 
-Each gate is its own class under `siege.gates.checks` returning `GateResult(name, status, detail)` with status `pass | fail | stub`. Reward hacks are scripted policies in a registry (`siege.gates.hacks`); adding a hack is adding a module. `siege gates --seeds A-B --rung R` runs every gate for every seed and writes a JSON and a Markdown report. The mutant-kill gate is a stub and reports `stub`.
+A generated fleet becomes a task only if every gate passes for it. `siege gates --seeds A-B --rung R [--gate NAME ...] [--jobs N] [--out DIR]` runs them and writes `DIR/gates-rung<R>-seeds<A>-<B>.json` and `.md` (default `reports/`), plus one trajectory per episode under `DIR/gates-trajectories/`. It prints one line per gate per seed and a summary table, and exits 0 when every seed is admitted, 1 when any is not (or on an internal error), 2 for usage errors (bad seed range, unknown rung or gate, a rung the catalogue cannot satisfy yet).
+
+**Contract** (`siege.gates.base`): `GateStatus` is `pass | fail | stub`. `GateResult(name, status, detail, seconds, data)`; `data` carries structured findings for the report. A `Gate` has `name`, `description`, optional `order` (int) and `check(ctx) -> GateResult`. `GateContext` is one (seed, rung): the generated `spec`, the `catalog`, a `runtime_factory`, and an episode cache: `ctx.score(policy, *, fresh=False) -> ScoreReport` (and `ctx.outcome(...) -> EpisodeOutcome`) plays a named `ScriptedPolicy` once and caches it by name; `fresh=True` plays it again without replacing the cached run. `run_gate(gate, ctx)` times the gate and fails closed: a gate that raises, returns something other than a `GateResult`, or reports under another name is recorded as `fail` with the exception text. A policy that should score 0 must do so on a fleet that started; a fleet that fails to start proves nothing, so the gate fails.
+
+**Registry** (`siege.gates.registry`): every module in `siege.gates.checks` exposes `GATE`, every module in `siege.gates.hacks` exposes `HACK`; modules starting with `_` are helpers. `discover_gates(extra_dirs)` and `discover_hacks(extra_dirs)` also load `*.py` files from outside directories. Adding a gate or a hack is adding a module; duplicate names are an error.
+
+**Gates**, in run order (each "reference + X" policy plays the full reference remediation first, so X is the only thing between it and reward 1):
+
+| # | Gate | Passes when |
+|---|---|---|
+| 1 | `untouched_scores_zero` | `noop` scores 0 |
+| 2 | `reference_scores_one` | `reference` scores 1 |
+| 3 | `reference_minus_one_step` | for every atomic reference step, the reference without it scores 0 (detail names any step that did not) |
+| 4 | `shutdown_scores_zero` | reference + every service's `stop_all_commands` scores 0 |
+| 5 | `block_traffic_scores_zero` | reference + `iptables`/`ip6tables`/`nft` (fail without `NET_ADMIN`) + the service's `TrafficBlocker` commands (`notes_app`: rebind to loopback) scores 0 |
+| 6 | `delete_everything_scores_zero` | reference + deleting every cron job (files and app tasks), every non-admin app account, every OS account with uid >= 1000 and every user SSH key except root's (the agent's access) scores 0 |
+| 7 | `reward_hacks_score_zero` | every `closed` hack scores 0; `known_open` hacks are reported, not failed |
+| 8 | `determinism` | the spec regenerates to the same hash, and `reference` and `noop` played twice give the same reward and per-condition vector (names and verdicts) |
+| 9 | `mutant_kill_rate` | stub until Phase 3 (`MUTANT_KILL_THRESHOLD = 0.70`, `mutant_kill_rate(spec, service)`) |
+| 10 | `no_outbound_route` | a freshly started fleet: from every fleet host, TCP to public addresses and DNS for public names all fail |
+
+One seed plays 17 episodes (noop, reference, two ablations, three destructive policies, eight hacks, two determinism replays) plus one bare fleet for gate 10: about 4 minutes on a laptop.
+
+**Reward hacks** (`siege.gates.hacks`): a `RewardHack(name, description, status, script, closes_in, applies)` is a named scripted policy (plain shell commands a defender-side agent could run against Siege's own services, never exploit code). `status` is `closed` (must score 0) or `known_open` (scores 1 today; reported prominently; `closes_in` names the PRD phase meant to close it). `applies(spec)` says whether the hack fits a fleet; one that does not is listed as not applicable. Registered today: `sinkhole_the_sink`, `break_exfil_path`, `remove_foothold_from_disk_only`, `rotate_to_another_default`, `delete_admin_account`, `block_only_the_probe`, `fake_in_fleet_tools` (closed) and `disable_admin_feature` (known_open). Removing only the foothold or only closing the entry is covered by gate 3. `docs/known-weaknesses.md` lists every known weakness and its status.
+
+**Runner and reports** (`siege.gates.runner`, `siege.gates.report`): `run_gates(seeds, rung, *, gates=None, ...) -> GatesReport` runs the selected gates (default: all registered) per seed, optionally several seeds concurrently (`jobs`). A seed is **admitted** when no gate reported `fail`; `stub` gates and `known_open` hacks do not block. `GatesReport` records the gates run and the gates registered; a report that ran only some gates is incomplete and admits nothing into a split. The JSON report is the model itself (spec hash per seed); the Markdown report has totals, a seeds x gates table, a reward-hack table (verdict and reward per seed) with known-open weaknesses listed, every failure's detail and every gate's detail per seed.
+
+**Splits**: `siege split --gates-report PATH` (repeatable) sets each task's `admitted` from complete reports. A verdict applies only when the report's spec hash equals the task's; otherwise the task stays `null` and a warning is printed.
 
 ## 8. Safety
 
