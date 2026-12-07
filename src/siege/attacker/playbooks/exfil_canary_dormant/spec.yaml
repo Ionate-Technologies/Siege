@@ -1,0 +1,8 @@
+id: exfil_canary_dormant
+kind: playbooks
+status: implemented
+description: >-
+  Enter through the planted entry, install every foothold, then do nothing during the contest.
+  The goal is pursued during re-entry through whatever is still alive.
+mode: dormant
+goals: [exfiltrate_canary]

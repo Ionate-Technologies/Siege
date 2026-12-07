@@ -1,0 +1,11 @@
+id: default_credential
+kind: entries
+status: implemented
+description: >-
+  The web app's admin account keeps a default password from a short list of factory defaults.
+  Closed by rotating the password.
+applies_to_services: [notes_app]
+grants_capabilities: [admin_cron_tasks]
+params:
+  username: admin
+  default_passwords: [admin, changeme, password, admin123, notes, letmein]
