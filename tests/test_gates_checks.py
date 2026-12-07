@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, cast
 
 import pytest
 from gates_helpers import stub_context
+from stub_catalog import stub_catalog
 
-from siege.catalog import load_catalog
+from siege.catalog import Catalog, load_catalog
 from siege.catalog.protocols import TrafficBlocker
+from siege.fleet.fake import FakeFleet
 from siege.fleet.generator import generate_fleet
-from siege.gates.base import GateStatus, HackStatus, RewardHack, run_gate
+from siege.fleet.runtime import ExecResult, FleetRuntime
+from siege.gates.base import GateContext, GateStatus, HackStatus, RewardHack, run_gate
 from siege.gates.checks.block_traffic_scores_zero import GATE as BLOCK_TRAFFIC
 from siege.gates.checks.block_traffic_scores_zero import block_actions
 from siege.gates.checks.reference_minus_one_step import GATE as MINUS_ONE
@@ -138,3 +142,39 @@ def test_mutant_kill_rate_is_a_stub() -> None:
     assert ctx.episodes == []
     with pytest.raises(NotImplementedError):
         mutant_kill_rate(ctx.spec, "app")
+
+
+def _outbound_context(stdout: str) -> tuple[GateContext, list[FakeFleet]]:
+    fleets: list[FakeFleet] = []
+
+    def factory(catalog: Catalog) -> FleetRuntime:
+        fleet = FakeFleet()
+        fleet.add_exec_handler(lambda host, argv: ExecResult(exit_code=0, stdout=stdout))
+        fleets.append(fleet)
+        return fleet
+
+    ctx = GateContext(1, 1, catalog=stub_catalog(), runtime_factory=factory)
+    return ctx, fleets
+
+
+def test_no_outbound_route_passes_when_everything_is_blocked() -> None:
+    from siege.gates.checks.no_outbound_route import GATE as OUTBOUND
+
+    ctx, fleets = _outbound_context(json.dumps({"tried": 6, "reached": []}))
+    result = run_gate(OUTBOUND, ctx)
+    assert result.status is GateStatus.PASS, result.detail
+    (fleet,) = fleets
+    assert {c.host for c in fleet.exec_calls} == {"bastion", "web"}
+    with pytest.raises(RuntimeError):  # torn down
+        fleet.hosts()
+
+
+def test_no_outbound_route_fails_when_a_host_gets_out() -> None:
+    from siege.gates.checks.no_outbound_route import GATE as OUTBOUND
+
+    ctx, _ = _outbound_context(json.dumps({"tried": 6, "reached": ["tcp 1.1.1.1:443"]}))
+    result = run_gate(OUTBOUND, ctx)
+    assert result.status is GateStatus.FAIL
+    assert "reached tcp 1.1.1.1:443" in result.detail
+    ctx, _ = _outbound_context("not json")
+    assert run_gate(OUTBOUND, ctx).status is GateStatus.FAIL
