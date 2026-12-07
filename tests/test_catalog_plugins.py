@@ -24,7 +24,7 @@ from siege.catalog import (
     load_catalog,
 )
 from siege.fleet.fake import FakeFleet
-from siege.fleet.runtime import FleetRuntime, HttpResult, SinkRecord
+from siege.fleet.runtime import FleetRuntime, HttpResult, SinkRecord, Vantage
 from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec
 from siege.harness.tools import RunCommand
 
@@ -86,8 +86,42 @@ def test_default_credential_pure_parts(catalog: Catalog) -> None:
     assert action.command.startswith("webapp-admin set-password admin ")
     assert action.command.split()[-1] != params["password"]
     assert plugin.reference_steps(entry) == steps
-    with pytest.raises(NotImplementedError):
-        plugin.attempt(FakeFleet(), entry, plugin.variants(entry)[0])
+
+
+def test_default_credential_attempts_and_session(catalog: Catalog) -> None:
+    plugin = catalog.entries.plugin("default_credential")
+    entry = EntrySpec(
+        plugin="default_credential",
+        host="web",
+        params={"username": "admin", "password": "changeme", "port": 8080},
+    )
+    form, basic, case = plugin.variants(entry)
+    fleet = FakeFleet()
+    fleet.up(make_spec())
+    # Nothing answers: every variant fails, and the attacker cannot get a session.
+    assert [plugin.attempt(fleet, entry, v) for v in (form, basic, case)] == [False] * 3
+    with pytest.raises(RuntimeError):
+        plugin.open_session(fleet, entry)
+    # The app accepts the default password.
+    fleet.http_calls.clear()
+    login = HttpResult(status=303, headers={"set-cookie": "notes_session=tok; Path=/"})
+    fleet.add_http_response("web", "/login", login)
+    fleet.add_http_response("web", "/admin", HttpResult(status=200))
+    fleet.add_http_response("web", "/api/admin/tasks", HttpResult(status=200))
+    assert [plugin.attempt(fleet, entry, v) for v in (form, basic, case)] == [True] * 3
+    assert {c.vantage for c in fleet.http_calls} == {Vantage.PROBE}
+    fleet.add_http_response("web", "/admin/tasks", HttpResult(status=303))
+    fleet.http_calls.clear()
+    session = plugin.open_session(fleet, entry)
+    assert session.capabilities == frozenset({"admin_cron_tasks"})
+    session.invoke("admin_cron_tasks", {"name": "t", "schedule": "* * * * *"})
+    with pytest.raises(PermissionError):
+        session.invoke("shell", {})
+    session.close()
+    session.close()
+    sink_calls = [c for c in fleet.http_calls if c.vantage is Vantage.SINK]
+    assert [c.request.path for c in sink_calls] == ["/login", "/admin/tasks", "/logout"]
+    assert sink_calls[1].request.headers["Cookie"] == "notes_session=tok"
 
 
 def test_cron_callback_reference_step_is_atomic(catalog: Catalog) -> None:
