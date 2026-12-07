@@ -14,9 +14,6 @@ runner = CliRunner()
     [
         ["run", "--seed", "1", "--rung", "1", "--agent", "noop", "--out", "runs"],
         ["gates", "--seeds", "1-5", "--rung", "1", "--out", "reports"],
-        ["split", "--config", "configs/splits.yaml", "--out", "m", "--check"],
-        ["eval", "--results", "a.jsonl", "--results", "b.jsonl", "--compare", "--out", "r"],
-        ["replay", "runs/t.jsonl"],
     ],
 )
 def test_commands_not_implemented_yet(argv: list[str]) -> None:
