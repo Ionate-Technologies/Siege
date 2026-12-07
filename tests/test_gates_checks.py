@@ -113,3 +113,13 @@ def test_hacks_that_do_not_apply_are_listed_not_run() -> None:
     assert result.status is GateStatus.PASS
     assert ctx.episodes == []
     assert "elsewhere: not applicable" in result.detail
+
+
+def test_determinism_replays_reference_and_noop() -> None:
+    from siege.gates.checks.determinism import GATE as DETERMINISM
+
+    ctx = stub_context()
+    result = run_gate(DETERMINISM, ctx)
+    assert result.status is GateStatus.PASS, result.detail
+    assert [o.agent for o in ctx.episodes] == ["reference", "reference", "noop", "noop"]
+    assert "regenerates identically" in result.detail
