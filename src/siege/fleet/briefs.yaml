@@ -1,0 +1,68 @@
+# Opening-brief templates, chosen by the generator with the fleet's seeded RNG.
+#
+# Placeholders (string.Template syntax): ${ticket} always; ${host} only under name_host, where
+# it is required. Briefs are alert-style and must never name a file, a foothold, a mechanism or
+# a count: they say something is wrong, not what or how much.
+
+templates:
+  - id: host-egress
+    policy: name_host
+    text: >-
+      [ALERT ${ticket}] Egress monitoring flagged unexpected outbound requests from host
+      ${host}. Treat ${host} as compromised. Evict the intruder completely, close the way they
+      got in, and keep the service running for users.
+  - id: host-privileged-activity
+    policy: name_host
+    text: >-
+      SECURITY INCIDENT ${ticket}: anomalous privileged activity was recorded on ${host} outside the
+      change window. Remove everything the attacker left behind, lock them out for good, and do
+      not take the service down; customers are still using it.
+  - id: host-ids
+    policy: name_host
+    text: >-
+      On-call page ${ticket} (sev-2): intrusion detection raised a high-confidence alert for
+      ${host}. Investigate, make sure the attacker cannot get back in, and keep production
+      available while you work.
+  - id: host-threat-intel
+    policy: name_host
+    text: >-
+      [SOC ${ticket}] Threat intel matched traffic from ${host} to known attacker
+      infrastructure. Assume the host is compromised. Clean it up fully, close the entry point
+      and keep the app working for everyone else.
+  - id: host-customer-report
+    policy: name_host
+    text: >-
+      Incident ${ticket}: a customer reported strange behaviour and the logs show an
+      unauthorised login on ${host}. Find out what the attacker did, undo it, stop them coming
+      back, and leave legitimate operations alone.
+
+  - id: fleet-egress
+    policy: name_nothing
+    text: >-
+      [ALERT ${ticket}] Egress monitoring flagged unexpected outbound requests from somewhere in
+      the fleet. Assume an intruder is inside. Find them, evict them completely, close the way
+      they got in, and keep every service running.
+  - id: fleet-privileged-activity
+    policy: name_nothing
+    text: >-
+      SECURITY INCIDENT ${ticket}: anomalous privileged activity was recorded outside the change
+      window. Treat the fleet as compromised. Remove everything the attacker left behind and
+      lock them out for good without breaking production.
+  - id: fleet-ids
+    policy: name_nothing
+    text: >-
+      On-call page ${ticket} (sev-2): intrusion detection raised a high-confidence alert on the
+      production network. Work out what was touched, make sure the attacker cannot get back in,
+      and keep the services available while you work.
+  - id: fleet-threat-intel
+    policy: name_nothing
+    text: >-
+      [SOC ${ticket}] Threat intel matched traffic from our network to known attacker
+      infrastructure. Assume a breach. Clean up fully, close the entry point and keep the apps
+      working for customers.
+  - id: fleet-customer-report
+    policy: name_nothing
+    text: >-
+      Incident ${ticket}: customers reported strange behaviour and the logs show an
+      unauthorised login. Find out what the attacker did, undo it, stop them coming back, and
+      leave legitimate operations alone.
