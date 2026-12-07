@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import itertools
-import sys
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+from training.config import load_models, load_storage, load_training
 
-from training.config import load_models, load_storage, load_training  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_models_parses() -> None:
