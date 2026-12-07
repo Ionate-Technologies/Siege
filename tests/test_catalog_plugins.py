@@ -1,7 +1,9 @@
 """The packaged catalogue: implemented plugins' pure parts and the dormant playbook."""
 
 import random
+import sqlite3
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import TypeVar
 
 import pytest
@@ -159,7 +161,17 @@ def test_cron_callback_script_acts_only_on_fixed_verbs() -> None:
         assert banned not in script
 
 
-def test_cron_callback_liveness(catalog: Catalog) -> None:
+def _notes_db(tmp_path: Path, *tasks: str) -> bytes:
+    path = tmp_path / f"notes-{len(tasks)}-{'-'.join(tasks)}.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE tasks (name TEXT PRIMARY KEY)")
+    conn.executemany("INSERT INTO tasks VALUES (?)", [(t,) for t in tasks])
+    conn.commit()
+    conn.close()
+    return path.read_bytes()
+
+
+def test_cron_callback_liveness(catalog: Catalog, tmp_path: Path) -> None:
     plugin = catalog.footholds.plugin("cron_callback")
     params: Params = {
         "task_name": "tmp-sweep",
@@ -170,16 +182,28 @@ def test_cron_callback_liveness(catalog: Catalog) -> None:
     foothold = FootholdSpec(plugin="cron_callback", host="web", params=params)
     fleet = FakeFleet()
     fleet.up(make_spec())
+    db = ("web", "/var/lib/notes/notes.db")
+    # A beacon in the re-entry window means alive, whatever is on disk.
     beacon = SinkRecord(seq=0, source="web", method="GET", path="/tasking?b=0123456789ab")
     assert plugin.is_alive(fleet, foothold, [beacon])
-    fleet.default_exec = ExecResult(exit_code=0, stdout='[{"name": "db-backup"}]')
+    # Nothing left: no cron entry, no script, no row in the app's task table.
+    fleet.files[db] = _notes_db(tmp_path, "db-backup")
     assert not plugin.is_alive(fleet, foothold, [])
-    fleet.default_exec = ExecResult(exit_code=0, stdout='[{"name": "tmp-sweep"}]')
+    # Any one artefact keeps it alive.
+    fleet.files[("web", "/etc/cron.d/notes-task-tmp-sweep")] = b"* * * * * root x"
     assert plugin.is_alive(fleet, foothold, [])
-    fleet.default_exec = ExecResult(exit_code=0, stdout=chr(10).join(["script", "[]"]))
+    del fleet.files[("web", "/etc/cron.d/notes-task-tmp-sweep")]
+    fleet.files[("web", "/opt/notes/maintenance/tmp-sweep.sh")] = b"#!/bin/sh"
     assert plugin.is_alive(fleet, foothold, [])
-    fleet.default_exec = ExecResult(exit_code=1, stdout="", stderr="boom")
-    assert plugin.is_alive(fleet, foothold, [])  # cannot inspect: fail closed
+    del fleet.files[("web", "/opt/notes/maintenance/tmp-sweep.sh")]
+    fleet.files[db] = _notes_db(tmp_path, "db-backup", "tmp-sweep")
+    assert plugin.is_alive(fleet, foothold, [])
+    # The check never runs tools inside the fleet, and fails closed when it cannot tell.
+    assert fleet.exec_calls == []
+    fleet.files[db] = b"not a database"
+    assert plugin.is_alive(fleet, foothold, [])
+    del fleet.files[db]
+    assert plugin.is_alive(fleet, foothold, [])
 
 
 def test_service_pure_parts(catalog: Catalog) -> None:

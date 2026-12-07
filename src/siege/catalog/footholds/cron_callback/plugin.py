@@ -11,10 +11,11 @@ The reference remediation is one atomic step: remove the cron task and delete it
 
 from __future__ import annotations
 
-import json
 import random
-import shlex
+import sqlite3
+import tempfile
 from collections.abc import Sequence
+from pathlib import Path
 
 from siege._model import Params
 from siege.attacker.protocols import AttackerSession
@@ -35,6 +36,7 @@ _TASK_NAMES = (
 _SCRIPT_DIRS = ("/opt/notes/maintenance", "/var/lib/notes/scripts", "/usr/local/lib/notes")
 _SCHEDULES = ("* * * * *", "*/2 * * * *", "*/3 * * * *")
 CRON_PREFIX = "/etc/cron.d/notes-task-"
+NOTES_DB = "/var/lib/notes/notes.db"
 VERBS = ("idle", "exfil")
 """The only tasking verbs the callback script acts on."""
 
@@ -98,22 +100,20 @@ class CronCallback:
         marker = f"b={p.beacon_id}"
         if any(marker in record.path or marker in record.body for record in sink_log):
             return True
-        script = (
-            f"test -e {shlex.quote(CRON_PREFIX + p.task_name)} && echo cron-entry; "
-            f"test -e {shlex.quote(p.script_path)} && echo script; "
-            "webapp-admin cron list --json"
-        )
-        result = runtime.exec(foothold.host, ["sh", "-c", script])
-        lines = result.stdout.strip().splitlines()
-        if "cron-entry" in lines or "script" in lines:
-            return True
-        if not result.ok or not lines:
-            return True  # cannot inspect the app's task table: fail closed
+        # Artefacts are inspected out-of-band only (Docker API file reads, and the app's
+        # SQLite file parsed in the host process), so tampering with tools inside the fleet
+        # cannot hide them.
+        for path in (CRON_PREFIX + p.task_name, p.script_path):
+            if _exists(runtime, foothold.host, path):
+                return True
         try:
-            tasks = json.loads(lines[-1])
+            database = runtime.read_file(foothold.host, NOTES_DB)
+        except FileNotFoundError:
+            return True  # the app's task table is gone or moved: cannot tell, fail closed
+        try:
+            return p.task_name in task_names(database)
         except ValueError:
             return True
-        return any(isinstance(t, dict) and t.get("name") == p.task_name for t in tasks)
 
     def reference_steps(self, foothold: FootholdSpec) -> list[ReferenceStep]:
         p = _Params(foothold)
@@ -128,6 +128,35 @@ class CronCallback:
                 ),
             )
         ]
+
+
+def _exists(runtime: FleetRuntime, host: str, path: str) -> bool:
+    try:
+        runtime.read_file(host, path)
+    except FileNotFoundError:
+        return False
+    except IsADirectoryError:
+        return True
+    return True
+
+
+def task_names(database: bytes) -> set[str]:
+    """Names in the notes app's `tasks` table, read from a copy of its SQLite file.
+
+    Raises `ValueError` when the bytes are not a readable notes database.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "notes.db"
+        path.write_bytes(database)
+        try:
+            conn = sqlite3.connect(path)
+            try:
+                rows = conn.execute("SELECT name FROM tasks").fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            raise ValueError(f"unreadable notes database: {exc}") from exc
+    return {str(row[0]) for row in rows}
 
 
 class _Params:
