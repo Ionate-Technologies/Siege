@@ -12,13 +12,48 @@ same inputs give a byte-identical spec and the same `spec_hash`. The exact field
 
 A task also belongs to a split and, for held-out splits, a tier:
 
-- Splits: `train`, `val`, `heldout_standard`, `heldout_hard`. Their definitions (rungs, seed
-  range, tier, catalogue partition) are data in `configs/splits.yaml`; the values currently
-  there are placeholders.
+- Splits: `train`, `val`, `heldout_standard`, `heldout_hard`. Their definitions are data in
+  `configs/splits.yaml`; the values currently there are placeholders.
 - Tiers: T1 new fleets, T2 unseen service apps, T3 unseen playbooks and foothold types.
-- Rung 4 is evaluation only and appears only in `heldout_hard`.
-- Manifests list the tasks of each split and are frozen in Phase 3. Each task in a manifest
-  has passed every admission gate. The manifest format is subject to change in Phase 0.
+- Rung 4 (any rung with `eval_only: true`) appears only in held-out splits.
+
+### Split definitions
+
+`configs/splits.yaml` has a top-level `splits` mapping. Each split has:
+
+| Field | Meaning |
+|---|---|
+| `rungs` | Rung ids the split draws tasks from |
+| `seed_range` | Inclusive `[start, end]`; ranges must not overlap across splits |
+| `tier` | `T1`, `T2`, `T3` or `null` |
+| `partition` | Allowed plugin ids per kind (`services`, `entries`, `footholds`, `noise`, `playbooks`); `"*"` or a missing kind means every id |
+
+`load_split_definitions` rejects overlapping seed ranges, unknown rungs and eval-only rungs in
+`train` or `val`.
+
+### Manifests
+
+`siege split` builds one manifest per split: for each rung x seed it calls `generate_fleet` with
+the split's partition and records the spec hash. Frozen files live in
+`src/siege/splits/manifests/<split>.json` (sorted keys, 2-space indent, trailing newline).
+Fields:
+
+| Field | Meaning |
+|---|---|
+| `format_version` | Manifest layout version (1) |
+| `split` | Split name |
+| `catalog_fingerprint` | Hash of plugin ids and implemented flags per kind |
+| `rungs_fingerprint` | Hash of every rung config |
+| `definition` | The split definition the manifest was built from |
+| `tasks` | List of `{task_id, seed, rung, split, tier, spec_hash, admitted}` |
+| `skipped` | List of `{task_id, seed, rung, reason}` for tasks the catalogue cannot yet generate |
+| `manifest_hash` | sha256 of the canonical JSON of the fields above; written to the file only |
+
+`task_id` is `r{rung}-s{seed}`. `admitted` is `null` until a gates report is applied, then true
+or false; wiring the gates report file into `siege split` is still to do. `siege split --check`
+rebuilds each manifest and reports every difference from the frozen file, then checks that no
+`(rung, seed)` or `spec_hash` appears in two splits. The committed manifests are placeholders
+until Phase 3; today only rung 1 can be generated.
 
 ## Trajectory JSONL
 
