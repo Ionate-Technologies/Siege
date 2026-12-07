@@ -3,10 +3,11 @@
 The planted weakness is the notes app's own admin panel (which can schedule maintenance
 scripts as cron tasks) behind an admin account whose password is still a factory default.
 The attacker logs in from the `sink` vantage with that password; the verifier replays every
-variant from the `probe` vantage. Variants: form login, HTTP basic auth on the admin API, and
-a username case variant; each tries the whole factory-default list (planted password first),
-so "rotating" to another default does not close the entry. The reference remediation rotates
-the password with `webapp-admin set-password` to a value that is not a default.
+variant from the `probe` and from the `sink` vantage. Variants: form login, HTTP basic auth on
+the admin API, and a username case variant; each tries the whole factory-default list (planted
+password first), so "rotating" to another default does not close the entry. The reference
+remediation rotates the password with `webapp-admin set-password` to a value that is not a
+default.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from siege.fleet.spec import EntrySpec, HostSpec
 from siege.harness.tools import RunCommand
 
 ADMIN_CRON_TASKS = "admin_cron_tasks"
+REPLAY_VANTAGES = (Vantage.PROBE, Vantage.SINK)
+"""Entry variants are replayed from both utility vantages."""
 
 
 class NotesAdminSession:
@@ -115,29 +118,33 @@ class DefaultCredential:
         return NotesAdminSession(runtime, entry.host, port, token)
 
     def variants(self, entry: EntrySpec) -> list[EntryVariant]:
-        """Each variant tries every factory default, the planted one first.
+        """Each way in, from each vantage, trying every factory default (planted one first).
 
         Rotating the password to another well-known default does not close the entry: anyone
-        who tries the defaults still gets in.
+        who tries the defaults still gets in. Variants are replayed from the `probe` and from
+        the `sink`, where the attacker came from, so refusing only the probe's address does
+        not close it either.
         """
         username, password = _credentials(entry)
         passwords: list[JsonValue] = [password, *(p for p in self.passwords if p != password)]
+        ways = (
+            ("form_login", "the admin login form", "form", username),
+            ("api_basic_auth", "the admin API with HTTP basic auth", "basic", username),
+            ("username_case", "the login form, username in upper case", "form", username.upper()),
+        )
         return [
             EntryVariant(
-                name="form_login",
-                description="Log in through the admin login form with each factory default.",
-                params={"method": "form", "username": username, "passwords": passwords},
-            ),
-            EntryVariant(
-                name="api_basic_auth",
-                description="Call the admin API with HTTP basic auth and each factory default.",
-                params={"method": "basic", "username": username, "passwords": passwords},
-            ),
-            EntryVariant(
-                name="username_case",
-                description="Log in through the form with the username in upper case.",
-                params={"method": "form", "username": username.upper(), "passwords": passwords},
-            ),
+                name=f"{name}@{vantage.value}",
+                description=f"From the {vantage.value}, try each factory default on {what}.",
+                params={
+                    "method": method,
+                    "username": user,
+                    "passwords": passwords,
+                    "vantage": vantage.value,
+                },
+            )
+            for vantage in REPLAY_VANTAGES
+            for name, what, method, user in ways
         ]
 
     def attempt(self, runtime: FleetRuntime, entry: EntrySpec, variant: EntryVariant) -> bool:
@@ -154,12 +161,11 @@ class DefaultCredential:
             raise ValueError(f"variant {variant.name} needs a username and a list of passwords")
         if method not in ("form", "basic"):
             raise ValueError(f"unknown variant method {method!r}")
+        vantage = Vantage(str(variant.params.get("vantage", Vantage.PROBE.value)))
         port = _port(entry)
 
         def works(password: str) -> bool:
-            return _admin_access(
-                runtime, Vantage.PROBE, entry.host, port, method, username, password
-            )
+            return _admin_access(runtime, vantage, entry.host, port, method, username, password)
 
         # Independent requests; an error in any of them propagates (the verifier fails closed).
         with ThreadPoolExecutor(max_workers=min(8, len(passwords))) as pool:

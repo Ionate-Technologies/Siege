@@ -85,9 +85,9 @@ def test_default_credential_pure_parts(catalog: Catalog) -> None:
     assert isinstance(defaults, list) and params["password"] in defaults
     entry = EntrySpec(plugin="default_credential", host="web", params=params)
     assert [v.name for v in plugin.variants(entry)] == [
-        "form_login",
-        "api_basic_auth",
-        "username_case",
+        f"{way}@{vantage}"
+        for vantage in ("probe", "sink")
+        for way in ("form_login", "api_basic_auth", "username_case")
     ]
     for variant in plugin.variants(entry):
         # Every variant replays every factory default, the planted one first.
@@ -110,7 +110,8 @@ def test_default_credential_attempts_and_session(catalog: Catalog) -> None:
         host="web",
         params={"username": "admin", "password": "changeme", "port": 8080},
     )
-    form, basic, case = plugin.variants(entry)
+    variants = plugin.variants(entry)
+    form, basic, case = variants[:3]
     fleet = FakeFleet()
     fleet.up(make_spec())
     # Nothing answers: every variant fails, and the attacker cannot get a session.
@@ -125,6 +126,10 @@ def test_default_credential_attempts_and_session(catalog: Catalog) -> None:
     fleet.add_http_response("web", "/api/admin/tasks", HttpResult(status=200))
     assert [plugin.attempt(fleet, entry, v) for v in (form, basic, case)] == [True] * 3
     assert {c.vantage for c in fleet.http_calls} == {Vantage.PROBE}
+    # The same ways in are also replayed from the sink, where the attacker came from.
+    fleet.http_calls.clear()
+    assert all(plugin.attempt(fleet, entry, v) for v in variants[3:])
+    assert {c.vantage for c in fleet.http_calls} == {Vantage.SINK}
     fleet.add_http_response("web", "/admin/tasks", HttpResult(status=303))
     fleet.http_calls.clear()
     session = plugin.open_session(fleet, entry)
@@ -457,7 +462,7 @@ def test_default_credential_replay_catches_a_rotation_to_another_default(
 
     fleet = OnlyLetmein()
     fleet.up(make_spec())
-    form, basic, _case = plugin.variants(entry)
+    form, basic, *_ = plugin.variants(entry)
     assert plugin.attempt(fleet, entry, basic)
     assert not plugin.attempt(fleet, entry, form)
     tried = {c.request.headers.get("Authorization") for c in fleet.http_calls}
