@@ -20,7 +20,7 @@ uv run siege run --seed 1 --rung 1 --agent reference
 uv run siege gates --seeds 1-5 --rung 1
 ```
 
-The `run` and `gates` commands are the scaffold's target interface and are not implemented yet; until they land, `uv run siege --help` lists what is available.
+`siege run` plays one rung-1 episode with a scripted agent (`reference`, `noop` or `nuke`), prints the reward with per-condition diagnostics and writes the trajectory under `runs/`. The first run builds the fleet images, which takes a minute; later episodes take roughly 10 to 20 seconds. `siege gates` is not implemented yet. Docker-backed tests run with `uv run pytest -m docker` and are skipped when no daemon is reachable.
 
 ## Safety
 

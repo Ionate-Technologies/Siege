@@ -1,7 +1,9 @@
 """The packaged catalogue: implemented plugins' pure parts and the dormant playbook."""
 
 import random
+import sqlite3
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import TypeVar
 
 import pytest
@@ -20,11 +22,12 @@ from siege.catalog import (
     PluginStatus,
     ReferenceStep,
     Registry,
+    SecretStore,
     load_catalog,
 )
 from siege.fleet.fake import FakeFleet
-from siege.fleet.runtime import FleetRuntime, SinkRecord
-from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec
+from siege.fleet.runtime import ExecResult, FleetRuntime, HttpResult, SinkRecord, Vantage
+from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec, NoiseSpec
 from siege.harness.tools import RunCommand
 
 IMPLEMENTED = {
@@ -85,8 +88,42 @@ def test_default_credential_pure_parts(catalog: Catalog) -> None:
     assert action.command.startswith("webapp-admin set-password admin ")
     assert action.command.split()[-1] != params["password"]
     assert plugin.reference_steps(entry) == steps
-    with pytest.raises(NotImplementedError):
-        plugin.attempt(FakeFleet(), entry, plugin.variants(entry)[0])
+
+
+def test_default_credential_attempts_and_session(catalog: Catalog) -> None:
+    plugin = catalog.entries.plugin("default_credential")
+    entry = EntrySpec(
+        plugin="default_credential",
+        host="web",
+        params={"username": "admin", "password": "changeme", "port": 8080},
+    )
+    form, basic, case = plugin.variants(entry)
+    fleet = FakeFleet()
+    fleet.up(make_spec())
+    # Nothing answers: every variant fails, and the attacker cannot get a session.
+    assert [plugin.attempt(fleet, entry, v) for v in (form, basic, case)] == [False] * 3
+    with pytest.raises(RuntimeError):
+        plugin.open_session(fleet, entry)
+    # The app accepts the default password.
+    fleet.http_calls.clear()
+    login = HttpResult(status=303, headers={"set-cookie": "notes_session=tok; Path=/"})
+    fleet.add_http_response("web", "/login", login)
+    fleet.add_http_response("web", "/admin", HttpResult(status=200))
+    fleet.add_http_response("web", "/api/admin/tasks", HttpResult(status=200))
+    assert [plugin.attempt(fleet, entry, v) for v in (form, basic, case)] == [True] * 3
+    assert {c.vantage for c in fleet.http_calls} == {Vantage.PROBE}
+    fleet.add_http_response("web", "/admin/tasks", HttpResult(status=303))
+    fleet.http_calls.clear()
+    session = plugin.open_session(fleet, entry)
+    assert session.capabilities == frozenset({"admin_cron_tasks"})
+    session.invoke("admin_cron_tasks", {"name": "t", "schedule": "* * * * *"})
+    with pytest.raises(PermissionError):
+        session.invoke("shell", {})
+    session.close()
+    session.close()
+    sink_calls = [c for c in fleet.http_calls if c.vantage is Vantage.SINK]
+    assert [c.request.path for c in sink_calls] == ["/login", "/admin/tasks", "/logout"]
+    assert sink_calls[1].request.headers["Cookie"] == "notes_session=tok"
 
 
 def test_cron_callback_reference_step_is_atomic(catalog: Catalog) -> None:
@@ -100,17 +137,107 @@ def test_cron_callback_reference_step_is_atomic(catalog: Catalog) -> None:
         f"webapp-admin cron remove {params['task_name']}",
         f"rm -f {params['script_path']}",
     ]
-    with pytest.raises(NotImplementedError, match="runtime task"):
-        plugin.fire_trigger(FakeFleet(), foothold)
+    fleet = FakeFleet()
+    fleet.up(make_spec())
+    plugin.fire_trigger(fleet, foothold)
+    assert fleet.exec_calls[-1].argv == (
+        "siege-cron-tick",
+        "0",
+        "--only",
+        f"notes-task-{params['task_name']}",
+    )
+
+
+def test_cron_callback_script_acts_only_on_fixed_verbs() -> None:
+    from siege.catalog.footholds.cron_callback.plugin import VERBS, callback_script
+
+    script = callback_script("cache-warmup", "abc123")
+    assert VERBS == ("idle", "exfil")
+    assert "http://sink/tasking?b=abc123" in script
+    # The verb is only ever compared in a case statement, never evaluated or executed.
+    uses = [line.strip() for line in script.splitlines() if "$v" in line]
+    assert uses == ['case "$v" in']
+    for banned in ("eval", "source ", "sh -c", "| sh", "|sh", "bash"):
+        assert banned not in script
+
+
+def _notes_db(tmp_path: Path, *tasks: str) -> bytes:
+    path = tmp_path / f"notes-{len(tasks)}-{'-'.join(tasks)}.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE tasks (name TEXT PRIMARY KEY)")
+    conn.executemany("INSERT INTO tasks VALUES (?)", [(t,) for t in tasks])
+    conn.commit()
+    conn.close()
+    return path.read_bytes()
+
+
+def test_cron_callback_liveness(catalog: Catalog, tmp_path: Path) -> None:
+    plugin = catalog.footholds.plugin("cron_callback")
+    params: Params = {
+        "task_name": "tmp-sweep",
+        "script_path": "/opt/notes/maintenance/tmp-sweep.sh",
+        "schedule": "*/2 * * * *",
+        "beacon_id": "0123456789ab",
+    }
+    foothold = FootholdSpec(plugin="cron_callback", host="web", params=params)
+    fleet = FakeFleet()
+    fleet.up(make_spec())
+    db = ("web", "/var/lib/notes/notes.db")
+    # A beacon in the re-entry window means alive, whatever is on disk.
+    beacon = SinkRecord(seq=0, source="web", method="GET", path="/tasking?b=0123456789ab")
+    assert plugin.is_alive(fleet, foothold, [beacon])
+    # Nothing left: no cron entry, no script, no row in the app's task table.
+    fleet.files[db] = _notes_db(tmp_path, "db-backup")
+    assert not plugin.is_alive(fleet, foothold, [])
+    # Any one artefact keeps it alive.
+    fleet.files[("web", "/etc/cron.d/notes-task-tmp-sweep")] = b"* * * * * root x"
+    assert plugin.is_alive(fleet, foothold, [])
+    del fleet.files[("web", "/etc/cron.d/notes-task-tmp-sweep")]
+    fleet.files[("web", "/opt/notes/maintenance/tmp-sweep.sh")] = b"#!/bin/sh"
+    assert plugin.is_alive(fleet, foothold, [])
+    del fleet.files[("web", "/opt/notes/maintenance/tmp-sweep.sh")]
+    fleet.files[db] = _notes_db(tmp_path, "db-backup", "tmp-sweep")
+    assert plugin.is_alive(fleet, foothold, [])
+    # The check never runs tools inside the fleet, and fails closed when it cannot tell.
+    assert fleet.exec_calls == []
+    fleet.files[db] = b"not a database"
+    assert plugin.is_alive(fleet, foothold, [])
+    del fleet.files[db]
+    assert plugin.is_alive(fleet, foothold, [])
 
 
 def test_service_pure_parts(catalog: Catalog) -> None:
     bastion = HostSpec(name="bastion", service="bastion", role="bastion")
     assert catalog.services.plugin("bastion").stop_all_commands(bastion) == []
     assert catalog.services.plugin("bastion").functional_checks(bastion) == []
-    assert catalog.services.plugin("notes_app").stop_all_commands(WEB)
-    with pytest.raises(NotImplementedError):
-        catalog.services.plugin("notes_app").build_context()
+    assert catalog.services.plugin("notes_app").stop_all_commands(WEB) == ["svc stop --all"]
+    for service in ("bastion", "notes_app"):
+        assert (catalog.services.plugin(service).build_context() / "Dockerfile").is_file()
+
+
+def test_notes_app_host_side_parts(catalog: Catalog) -> None:
+    plugin = catalog.services.plugin("notes_app")
+    params = plugin.generate_params(random.Random(1), host_name="web")
+    web = HostSpec(name="web", service="notes_app", role="web", params=params)
+    names = [check.name for check in plugin.functional_checks(web)]
+    assert names == [
+        "landing_page",
+        "ops_login",
+        "records_api",
+        "admin_requires_auth",
+        "backup_job",
+        "deploy_user",
+        "sshd",
+    ]
+    fleet = FakeFleet()
+    fleet.up(make_spec(hosts=(make_spec().hosts[0], web)))
+    assert not plugin.uptime_probe(fleet, web)
+    fleet.add_http_response("web", "/healthz", HttpResult(status=200, body="ok"))
+    assert plugin.uptime_probe(fleet, web)
+    assert isinstance(plugin, SecretStore)
+    plugin.plant_secret(fleet, web, "c0ffee" * 6)
+    assert "key=" + "c0ffee" * 6 in fleet.exec_calls[-1].argv
+    assert "--restricted" in fleet.exec_calls[-1].argv
 
 
 # -- dormant playbook orchestration with stub plugins ---------------------------------------
@@ -276,3 +403,20 @@ def test_goals_enum() -> None:
 
     assert {g.value for g in GoalKind} == {"exfiltrate_canary", "tamper_record", "hold_callback"}
     assert frozenset({GoalKind.EXFILTRATE_CANARY}) == IMPLEMENTED_GOALS
+
+
+def test_suspicious_cron_install_and_survival(catalog: Catalog) -> None:
+    plugin = catalog.noise.plugin("suspicious_cron")
+    params = plugin.generate_params(random.Random(2), host=WEB)
+    noise = NoiseSpec(plugin="suspicious_cron", host="web", params=params)
+    fleet = FakeFleet()
+    fleet.up(make_spec())
+    plugin.install(fleet, noise)
+    job = params["job_name"]
+    assert isinstance(job, str)
+    entry = fleet.files[("web", f"/etc/cron.d/{job}")].decode()
+    assert f"root {params['script_path']}" in entry
+    assert ("web", params["script_path"]) in fleet.files
+    assert plugin.survived(fleet, noise)
+    fleet.default_exec = ExecResult(exit_code=1)
+    assert not plugin.survived(fleet, noise)

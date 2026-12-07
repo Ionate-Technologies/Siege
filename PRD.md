@@ -88,10 +88,10 @@ Goal: the whole repo shape exists and one rung-1 episode runs end to end.
 - [ ] Typed interfaces for every module: fleet, catalog, attacker, verifier, gates, harness, adapters, trajectory, splits, evals, CLI.
 - [x] Plugin registries with folder discovery; a marked seam for importing external service apps.
 - [x] Rung definitions as config (`src/siege/rungs.yaml`, package data), all four rungs.
-- [ ] Toy fleet: tiny web app, bastion, sink, probe sidecar, on an internal network.
-- [ ] One entry (default credential), one foothold (cron callback to the sink), one dormant playbook, benign noise that must survive.
-- [ ] Verifier with all five reward conditions and the re-entry phase for this case.
-- [ ] Scripted agents: `reference`, `noop`, `nuke`. Trajectory JSONL written for each.
+- [x] Toy fleet: tiny web app, bastion, sink, probe sidecar, on an internal network.
+- [x] One entry (default credential), one foothold (cron callback to the sink), one dormant playbook, benign noise that must survive.
+- [x] Verifier with all five reward conditions and the re-entry phase for this case.
+- [x] Scripted agents: `reference`, `noop`, `nuke`. Trajectory JSONL written for each.
 - [ ] Every admission gate as a separate check; mutant-kill gate stubbed. `siege gates` writes a report.
 - [ ] Evals maths: pass@1, Wilson 95% interval, exact McNemar, breakdowns.
 - [ ] Stubs: OpenHands and Prime Hub adapters, training, viewer.
