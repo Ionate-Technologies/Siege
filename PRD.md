@@ -86,8 +86,8 @@ Goal: the whole repo shape exists and one rung-1 episode runs end to end.
 
 - [ ] Project skeleton: `pyproject.toml`, licences (Apache-2.0 code, CC-BY-4.0 assets), README with safety note, CI workflow.
 - [ ] Typed interfaces for every module: fleet, catalog, attacker, verifier, gates, harness, adapters, trajectory, splits, evals, CLI.
-- [ ] Plugin registries with folder discovery; a marked seam for importing external service apps.
-- [ ] Rung definitions as config (`configs/rungs.yaml`), all four rungs.
+- [x] Plugin registries with folder discovery; a marked seam for importing external service apps.
+- [x] Rung definitions as config (`src/siege/rungs.yaml`, package data), all four rungs.
 - [ ] Toy fleet: tiny web app, bastion, sink, probe sidecar, on an internal network.
 - [ ] One entry (default credential), one foothold (cron callback to the sink), one dormant playbook, benign noise that must survive.
 - [ ] Verifier with all five reward conditions and the re-entry phase for this case.

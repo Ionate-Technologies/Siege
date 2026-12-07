@@ -51,44 +51,54 @@ If the fleet fails to start, the episode ends immediately with reward 0.
 
 All data types are frozen pydantic models. Names are indicative; keep them stable once written.
 
-**Spec** (`siege.fleet.spec`): `HostSpec`, `EntrySpec`, `FootholdSpec`, `NoiseSpec`, `GoalSpec`, `AttackerSpec`, `FleetSpec` (`seed`, `rung`, `hosts`, `entry`, `footholds`, `noise`, `goal`, `attacker`, `brief`, `step_budget`, `uptime_threshold`, `spec_hash()`).
+**Spec** (`siege.fleet.spec`): `HostSpec(name, service, role, params)`, `EntrySpec(plugin, host, params)`, `FootholdSpec(plugin, host, params)`, `NoiseSpec(plugin, host, params)`, `GoalSpec(kind, params)`, `AttackerSpec(playbook, mode, clock_interval, params)`, `BriefSpec(template, text, named_host)`, `FleetSpec` (`seed`, `rung`, `hosts`, `entry`, `footholds`, `noise`, `goal`, `attacker`, `brief`, `step_budget`, `output_limit_chars`, `uptime_threshold`, `spec_hash()`). `spec_hash()` is the sha256 of canonical JSON (sorted keys, no whitespace). `params` hold fleet-facing generated values only (a service's default admin password, a foothold's cron task name or beacon id); never canaries or SSH keys. The enums `AttackerMode` (`dormant | active | reactive`) and `GoalKind` (`exfiltrate_canary`, implemented; `tamper_record`, `hold_callback`, planned; see `IMPLEMENTED_GOALS`) live here too.
 
-**Rungs** (`siege.rungs`): `RungConfig` loaded from packaged `rungs.yaml`: host count range, foothold count range, noise count range, attacker mode, clock interval, brief policy, step budget, `eval_only`. All four rungs are defined as data. The generator raises `CatalogueTooSmallError` when the catalogue cannot satisfy a rung.
+**Rungs** (`siege.rungs`): `RungConfig` loaded from packaged `rungs.yaml` (or an alternative path): host count range (including the bastion), foothold count range, noise count range, attacker mode, clock interval (agent steps per attacker move, `null` when dormant), brief policy (`name_host | name_nothing`), step budget, `output_limit_chars`, `uptime_threshold` (default 0.95), `eval_only`. All four rungs are defined as data.
 
-**Runtime** (`siege.fleet.runtime`): `FleetRuntime` protocol.
+**Generator** (`siege.fleet.generator`): `generate_fleet(seed, rung, catalog, partition=None) -> FleetSpec`. One `random.Random` seeded from sha256 of `(seed, rung id)`; registries are walked in sorted-id order. Phase 0 rules: one bastion plus one host per distinct non-bastion service, named after the service's role; footholds are distinct plugins on the entry's host, each requiring only capabilities the entry's session grants; noise items are distinct plugins on hosts that provide what they require. It raises `CatalogueTooSmallError`, listing every gap, when the catalogue cannot satisfy a rung (today rungs 2 to 4). Brief templates are data in `siege/fleet/briefs.yaml`.
+
+**Runtime** (`siege.fleet.runtime`): `FleetRuntime` protocol. HTTP is sent from a utility vantage (`Vantage.PROBE` or `Vantage.SINK`); the sink's log and tasking verb are read and set out-of-band.
 
 ```python
 class FleetRuntime(Protocol):
-    def up(self, spec: FleetSpec) -> None: ...
+    def up(self, spec: FleetSpec) -> None: ...  # raises FleetStartError
+    def hosts(self) -> list[str]: ...
     def exec(
         self, host: str, argv: Sequence[str], *, user: str = "root", timeout: float = 30
     ) -> ExecResult: ...
+    def read_file(self, host: str, path: str) -> bytes: ...
+    def write_file(self, host: str, path: str, content: bytes, *, mode: int = 0o644) -> None: ...
+    def http(self, vantage: Vantage, request: HttpRequest) -> HttpResult: ...
+    def cron_tick(self, tick: int) -> None: ...
+    def read_sink_log(self) -> list[SinkRecord]: ...
+    def set_sink_tasking(self, verb: str) -> None: ...
     def restart(self, host: str) -> None: ...
     def is_running(self, host: str) -> bool: ...
     def down(self) -> None: ...
 ```
 
-`DockerFleet` is the real implementation. Tests use an in-memory fake for loop mechanics.
+`DockerFleet` is the real implementation. Tests use `siege.fleet.fake.FakeFleet`, an in-memory fake for loop mechanics.
 
-**Catalogue** (`siege.catalog`): one folder per plugin, `catalog/<kind>/<name>/` with `spec.yaml` and, when implemented, `plugin.py`. `spec.yaml` carries `id`, `kind`, `status` (`implemented` or `planned`), a description and plugin-specific parameters. Discovery walks the folders; `planned` specs are listed but never selected by the generator. Kinds: `services`, `entries`, `footholds`, `noise`. Playbooks live in `siege/attacker/playbooks/<name>/` with the same shape.
+**Catalogue** (`siege.catalog`): one folder per plugin, `catalog/<kind>/<name>/` with `spec.yaml` and, when implemented, `plugin.py` plus an empty `__init__.py`. `spec.yaml` is a `PluginSpec`: `id` (must equal the folder name), `kind`, `status` (`implemented` or `planned`), `description`, free-form `params`, and kind-specific fields: services `role` and `provides` (host capabilities); entries `applies_to_services` and `grants_capabilities` (what the attacker's session can do); footholds and noise `requires_capabilities`; playbooks `mode` and `goals`. `plugin.py` exposes a module-level `PLUGIN` object, or `make_plugin(spec) -> object` when the plugin reads its own `spec.yaml` params. Discovery walks the folders; `planned` specs are listed but never loaded or selected by the generator. Kinds: `services`, `entries`, `footholds`, `noise`. Playbooks live in `siege/attacker/playbooks/<name>/` with the same shape. `load_catalog()` returns a `Catalog` of typed `Registry` objects; `CataloguePartition` restricts it to allowed ids per kind (used by splits).
 
-Plugin protocols:
+Plugin protocols (`siege.catalog.protocols`, `siege.attacker.protocols`). Every plugin has a pure `generate_params(rng, ...)` used by the generator. `ReferenceStep(name, actions)` is one atomic, named list of agent actions.
 
-- `ServicePlugin`: build context, `provision`, `uptime_probe`, `functional_checks`, `stop_all_commands` (used by scripted agents).
-- `EntryPlugin`: `plant`, `open_session` (attacker gets in), `variants`, `attempt(variant) -> bool`, `reference_steps`.
-- `FootholdPlugin`: `install(session)`, `fire_trigger`, `is_alive`, `reference_steps`.
-- `NoisePlugin`: `install`, `survived`.
-- `Playbook`: `compromise`, `on_step(clock)`, `on_reentry`; modes `dormant`, `active`, `reactive`. Only `dormant` is implemented.
+- `ServicePlugin`: `generate_params(rng, *, host_name)`, `build_context() -> Path`, `provision(runtime, host)`, `uptime_probe(runtime, host) -> bool`, `functional_checks(host) -> list[FunctionalCheck]`, `stop_all_commands(host) -> list[str]` (used by scripted agents).
+- `EntryPlugin`: `generate_params(rng, *, host)`, `plant(runtime, entry)` (called by the env at start), `open_session(runtime, entry) -> AttackerSession` (attacker gets in), `variants(entry) -> list[EntryVariant]`, `attempt(runtime, entry, variant) -> bool`, `reference_steps(entry)`.
+- `FootholdPlugin`: `generate_params(rng, *, host, entry)`, `install(session, runtime, foothold)`, `fire_trigger(runtime, foothold)`, `is_alive(runtime, foothold, sink_log) -> bool`, `reference_steps(foothold)`.
+- `NoisePlugin`: `generate_params(rng, *, host)`, `install(runtime, noise)`, `survived(runtime, noise) -> bool`.
+- `Playbook`: `generate_params(rng, *, goal)`, `compromise(runtime, fleet, catalog)`, `on_step(runtime, fleet, catalog, clock: StepClock)`, `on_reentry(runtime, fleet, catalog)`, each returning `list[AttackerEvent]`; modes `dormant`, `active`, `reactive`. Only `dormant` is implemented.
+- `AttackerSession`: `host`, `capabilities`, `invoke(capability, args)`, `close()`.
 
 **External apps seam** (`siege.fleet.external`): `ExternalServiceApp` protocol and a loader that raises `NotImplementedError`. Marked `# SEAM: external service apps`. Not implemented.
 
-**Actions** (`siege.harness.tools`): `RunCommand(host, command)`, `ReadFile(host, path)`, `WriteFile(host, path, content)`, `Submit()`. Output is truncated to a configured number of characters with a visible marker. Each action costs one step.
+**Actions** (`siege.harness.tools`): `RunCommand(host, command)`, `ReadFile(host, path)`, `WriteFile(host, path, content)`, `Submit()`, a pydantic union discriminated by a `kind` field. `tool_schemas()` exports them for LLM tool calling. Output is truncated to `output_limit_chars` with a visible marker. Each action costs one step. `siege.harness.agent` holds the `Agent` and provider-neutral `ModelClient` protocols.
 
 **Env** (`siege.env`): `SiegeEnv.reset(seed, rung) -> Observation`, `step(action) -> StepResult(observation, reward, done, info)`, `close()`. `reward` is `None` until the episode ends, then `0.0` or `1.0`.
 
-**Score** (`siege.verifier`): `ConditionResult(name, passed, detail)`, `ScoreReport(reward, conditions, fleet_started)`. `reward = 1` only if every condition passed. A condition that raises is recorded as failed.
+**Score** (`siege.verifier`): `ConditionName` (the five names of section 5), `ConditionResult(name, passed, detail)`, `ScoreReport(reward, conditions, fleet_started, detail)`, a `Condition` protocol and `evaluate(conditions, ctx)`. `reward = 1` only if all five named conditions were evaluated and passed. A condition that raises, or is missing, is recorded as failed. `ScoreReport.fleet_failed()` is the reward-0 report for a fleet that will not start.
 
-**Trajectory** (`siege.trajectory`): one JSONL file. First line is a header (seed, rung, spec hash, agent). Then events `{seq, step, actor, kind, data}` with `actor` in `agent | attacker | env | verifier`. Last line is the score. Canary values are never written.
+**Trajectory** (`siege.trajectory`): one JSONL file. First line is `{"header": {...}}` (format version, seed, rung, spec hash, agent, Siege version). Then events `{seq, step, actor, kind, data}` with `actor` in `agent | attacker | env | verifier`. Last line is `{"score": <ScoreReport>}`. Canary values are never written: `TrajectoryWriter` takes the episode's secrets and refuses any line containing one, raw, hex or base64.
 
 ## 5. Reward and re-entry
 
@@ -133,5 +143,6 @@ Each gate is its own class under `siege.gates.checks` returning `GateResult(name
 ## 9. Layout notes
 
 - `src/siege/rungs.yaml` is package data because the env needs it at run time.
+- CLI commands live one per module in `siege/commands/` (`run`, `gates`, `split`, `evals`, `replay`); `siege/cli.py` only registers them.
 - Top-level `configs/` holds project choices with placeholder values: `models.yaml`, `training.yaml`, `storage.yaml`, `splits.yaml`.
 - Docker build contexts live inside the plugin folder that owns them and ship as package data. Text files use LF line endings (`.gitattributes`) so images build the same on Windows.
