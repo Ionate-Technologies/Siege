@@ -447,7 +447,7 @@ class DockerFleet:
         deadline = time.monotonic() + self._ready_timeout
         while time.monotonic() < deadline:
             result = self._exec(name, ["cat", _READY_FILE], timeout=10)
-            if result.ok:
+            if result.ok and result.stdout.strip():
                 return result.stdout.strip()
             time.sleep(0.1)
         raise FleetStartError(f"not ready after {self._ready_timeout:.0f}s", host=name)

@@ -21,7 +21,10 @@ def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
     result = subprocess.run(["svc", "boot"], check=False)
-    READY.write_text(f"{result.returncode}\n")
+    # Write then rename, so a reader never sees an empty or partial marker.
+    tmp = READY.with_name(READY.name + ".tmp")
+    tmp.write_text(f"{result.returncode}\n")
+    tmp.replace(READY)
     while True:
         signal.pause()
 
