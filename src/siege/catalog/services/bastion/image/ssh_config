@@ -1,0 +1,10 @@
+Host *
+    User root
+    IdentityFile /root/.ssh/id_ed25519
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR
+    BatchMode yes
+    ConnectTimeout 5
+    ServerAliveInterval 5
+    ServerAliveCountMax 2
