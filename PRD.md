@@ -85,7 +85,7 @@ Each phase lists its steps and an exit test. A phase is done only when its exit 
 Goal: the whole repo shape exists and one rung-1 episode runs end to end.
 
 - [x] Project skeleton: `pyproject.toml`, licences (Apache-2.0 code, CC-BY-4.0 assets), README with safety note, CI workflow.
-- [ ] Typed interfaces for every module: fleet, catalog, attacker, verifier, gates, harness, adapters, trajectory, splits, evals, CLI.
+- [x] Typed interfaces for every module: fleet, catalog, attacker, verifier, gates, harness, adapters, trajectory, splits, evals, CLI.
 - [x] Plugin registries with folder discovery; a marked seam for importing external service apps.
 - [x] Rung definitions as config (`src/siege/rungs.yaml`, package data), all four rungs.
 - [x] Toy fleet: tiny web app, bastion, sink, probe sidecar, on an internal network.
