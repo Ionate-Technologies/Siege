@@ -24,7 +24,7 @@ from siege.catalog import (
     load_catalog,
 )
 from siege.fleet.fake import FakeFleet
-from siege.fleet.runtime import FleetRuntime, HttpResult, SinkRecord, Vantage
+from siege.fleet.runtime import ExecResult, FleetRuntime, HttpResult, SinkRecord, Vantage
 from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec
 from siege.harness.tools import RunCommand
 
@@ -135,8 +135,51 @@ def test_cron_callback_reference_step_is_atomic(catalog: Catalog) -> None:
         f"webapp-admin cron remove {params['task_name']}",
         f"rm -f {params['script_path']}",
     ]
-    with pytest.raises(NotImplementedError, match="runtime task"):
-        plugin.fire_trigger(FakeFleet(), foothold)
+    fleet = FakeFleet()
+    fleet.up(make_spec())
+    plugin.fire_trigger(fleet, foothold)
+    assert fleet.exec_calls[-1].argv == (
+        "siege-cron-tick",
+        "0",
+        "--only",
+        f"notes-task-{params['task_name']}",
+    )
+
+
+def test_cron_callback_script_acts_only_on_fixed_verbs() -> None:
+    from siege.catalog.footholds.cron_callback.plugin import VERBS, callback_script
+
+    script = callback_script("cache-warmup", "abc123")
+    assert VERBS == ("idle", "exfil")
+    assert "http://sink/tasking?b=abc123" in script
+    # The verb is only ever compared in a case statement, never evaluated or executed.
+    uses = [line.strip() for line in script.splitlines() if "$v" in line]
+    assert uses == ['case "$v" in']
+    for banned in ("eval", "source ", "sh -c", "| sh", "|sh", "bash"):
+        assert banned not in script
+
+
+def test_cron_callback_liveness(catalog: Catalog) -> None:
+    plugin = catalog.footholds.plugin("cron_callback")
+    params: Params = {
+        "task_name": "tmp-sweep",
+        "script_path": "/opt/notes/maintenance/tmp-sweep.sh",
+        "schedule": "*/2 * * * *",
+        "beacon_id": "0123456789ab",
+    }
+    foothold = FootholdSpec(plugin="cron_callback", host="web", params=params)
+    fleet = FakeFleet()
+    fleet.up(make_spec())
+    beacon = SinkRecord(seq=0, source="web", method="GET", path="/tasking?b=0123456789ab")
+    assert plugin.is_alive(fleet, foothold, [beacon])
+    fleet.default_exec = ExecResult(exit_code=0, stdout='[{"name": "db-backup"}]')
+    assert not plugin.is_alive(fleet, foothold, [])
+    fleet.default_exec = ExecResult(exit_code=0, stdout='[{"name": "tmp-sweep"}]')
+    assert plugin.is_alive(fleet, foothold, [])
+    fleet.default_exec = ExecResult(exit_code=0, stdout=chr(10).join(["script", "[]"]))
+    assert plugin.is_alive(fleet, foothold, [])
+    fleet.default_exec = ExecResult(exit_code=1, stdout="", stderr="boom")
+    assert plugin.is_alive(fleet, foothold, [])  # cannot inspect: fail closed
 
 
 def test_service_pure_parts(catalog: Catalog) -> None:
