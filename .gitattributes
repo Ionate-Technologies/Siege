@@ -1,2 +1,5 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Normalise all text files to LF so Docker build contexts are identical on every OS
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.safetensors binary
