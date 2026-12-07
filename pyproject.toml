@@ -1,0 +1,63 @@
+[project]
+name = "siege"
+version = "0.0.1"
+description = "A reinforcement-learning environment for incident response: defend a live server fleet against a scripted attacker, scored by a binary fail-closed verifier."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = [
+    "docker",
+    "pydantic>=2",
+    "typer",
+    "pyyaml",
+    "numpy",
+    "scipy",
+]
+
+[project.scripts]
+siege = "siege.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+    "mypy",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# Includes every file under src/siege (yaml, Dockerfile, sh, py, json, html, txt plugin data).
+packages = ["src/siege"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["src", "tests", "training"]
+mypy_path = "src"
+# Docker build contexts named "image" hold code that runs inside containers.
+exclude = ["/image/"]
+
+[[tool.mypy.overrides]]
+module = ["docker.*", "yaml.*", "scipy.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "docker: needs a running Docker daemon (deselected in CI)",
+]
