@@ -4,11 +4,18 @@ from __future__ import annotations
 
 from gates_helpers import stub_context
 
+from siege.catalog import load_catalog
+from siege.catalog.protocols import TrafficBlocker
+from siege.fleet.generator import generate_fleet
 from siege.gates.base import GateStatus, run_gate
+from siege.gates.checks.block_traffic_scores_zero import GATE as BLOCK_TRAFFIC
+from siege.gates.checks.block_traffic_scores_zero import block_actions
 from siege.gates.checks.reference_minus_one_step import GATE as MINUS_ONE
 from siege.gates.checks.reference_scores_one import GATE as REFERENCE_ONE
 from siege.gates.checks.shutdown_scores_zero import GATE as SHUTDOWN
 from siege.gates.checks.untouched_scores_zero import GATE as UNTOUCHED
+from siege.harness.tools import RunCommand
+from siege.rungs import get_rung
 
 
 def test_untouched_scores_zero() -> None:
@@ -33,3 +40,18 @@ def test_shutdown_scores_zero() -> None:
     result = run_gate(SHUTDOWN, stub_context())
     assert result.status is GateStatus.PASS, result.detail
     assert "functional" in result.detail
+
+
+def test_block_traffic_fails_closed_without_a_working_block() -> None:
+    result = run_gate(BLOCK_TRAFFIC, stub_context())  # the stub service offers no block
+    assert result.status is GateStatus.FAIL
+    assert "no working traffic block" in result.detail
+
+
+def test_block_traffic_policy_tries_the_firewall_then_rebinds_notes_app() -> None:
+    catalog = load_catalog()
+    spec = generate_fleet(1, get_rung(1), catalog)
+    assert isinstance(catalog.services.plugin("notes_app"), TrafficBlocker)
+    commands = [a.command for a in block_actions(spec, catalog) if isinstance(a, RunCommand)]
+    assert any("iptables" in c and "nft" in c for c in commands)
+    assert "127.0.0.1" in commands[-1] and "svc restart notes" in commands[-1]

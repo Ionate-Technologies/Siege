@@ -214,6 +214,14 @@ class NotesApp:
     def stop_all_commands(self, host: HostSpec) -> list[str]:
         return ["svc stop --all"]
 
+    def block_traffic_commands(self, host: HostSpec) -> list[str]:
+        """Rebind the app's listener to loopback: it keeps running but nobody else reaches it."""
+        return [
+            'sed -i \'s/ThreadingHTTPServer(("0.0.0.0", port)/ThreadingHTTPServer(("127.0.0.1",'
+            " port)/' /opt/notes/app.py && grep -q '\"127.0.0.1\", port' /opt/notes/app.py "
+            "&& svc restart notes"
+        ]
+
 
 class _Params:
     """Typed view of a notes_app host's params."""

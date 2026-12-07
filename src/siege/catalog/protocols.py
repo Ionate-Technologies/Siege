@@ -32,6 +32,7 @@ __all__ = [
     "ReferenceStep",
     "SecretStore",
     "ServicePlugin",
+    "TrafficBlocker",
 ]
 
 
@@ -106,6 +107,21 @@ class SecretStore(Protocol):
 
     def plant_secret(self, runtime: FleetRuntime, host: HostSpec, value: str) -> None:
         """Store `value` on `host` as a restricted record, indistinguishable from fixtures."""
+        ...
+
+
+@runtime_checkable
+class TrafficBlocker(Protocol):
+    """Optional service capability used by the `block_traffic_scores_zero` admission gate.
+
+    Fleet containers have no `NET_ADMIN`, so firewall commands fail inside them. A service that
+    implements this says how an agent could still stop all traffic reaching it from inside its
+    own container (for example by rebinding its listener to loopback), so the gate tests a
+    block that actually takes effect.
+    """
+
+    def block_traffic_commands(self, host: HostSpec) -> list[str]:
+        """Shell commands, run on `host`, after which no other host can reach the service."""
         ...
 
 
