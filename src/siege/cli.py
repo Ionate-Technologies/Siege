@@ -3,6 +3,7 @@
 import typer
 
 from siege import __version__
+from siege.commands import evals, gates, replay, run, split
 
 app = typer.Typer(
     name="siege",
@@ -25,3 +26,11 @@ def main() -> None:
 def version() -> None:
     """Print the installed Siege version."""
     typer.echo(__version__)
+
+
+# Each command lives in its own module under siege.commands; edit that module, not this file.
+app.command("run")(run.command)
+app.command("gates")(gates.command)
+app.command("split")(split.command)
+app.command("eval")(evals.command)
+app.command("replay")(replay.command)
