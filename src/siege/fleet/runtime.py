@@ -139,6 +139,14 @@ class FleetRuntime(Protocol):
         with `status=None` and `error` set rather than raising."""
         ...
 
+    def tcp_banner(
+        self, vantage: Vantage, host: str, port: int, *, timeout: float = 5.0
+    ) -> str | None:
+        """Open a TCP connection from the `vantage` container and return what the server sends
+        first (up to 256 bytes, decoded leniently); None if the connection fails or nothing
+        arrives in time. Used for services that greet first, such as sshd."""
+        ...
+
     def cron_tick(self, tick: int) -> None:
         """Advance simulated cron by one tick on every fleet host (`siege-cron-tick`).
 

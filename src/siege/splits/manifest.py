@@ -16,6 +16,7 @@ __all__ = [
     "Manifest",
     "SkippedTask",
     "TaskRef",
+    "apply_admissions",
     "build_manifest",
     "catalog_fingerprint",
     "rungs_fingerprint",
@@ -140,3 +141,31 @@ def build_manifest(
         tasks=tuple(tasks),
         skipped=tuple(skipped),
     )
+
+
+def apply_admissions(
+    manifest: Manifest, verdicts: Mapping[tuple[int, int], tuple[bool, str]]
+) -> tuple[Manifest, list[str]]:
+    """Set each task's `admitted` from gate verdicts `(rung, seed) -> (admitted, spec_hash)`.
+
+    A verdict applies only to the exact fleet it was made for: when its spec hash differs from
+    the task's (another catalogue, partition or generator), the task stays unadmitted (`None`)
+    and the mismatch is returned as a problem. Tasks without a verdict are left as they are.
+    """
+    tasks: list[TaskRef] = []
+    problems: list[str] = []
+    for task in manifest.tasks:
+        verdict = verdicts.get((task.rung, task.seed))
+        if verdict is None:
+            tasks.append(task)
+            continue
+        admitted, spec_hash = verdict
+        if spec_hash != task.spec_hash:
+            problems.append(
+                f"{manifest.split}/{task.task_id}: gates report is for spec {spec_hash[:12]}, "
+                f"the task is {task.spec_hash[:12]}; left unadmitted"
+            )
+            tasks.append(task.model_copy(update={"admitted": None}))
+        else:
+            tasks.append(task.model_copy(update={"admitted": admitted}))
+    return manifest.model_copy(update={"tasks": tuple(tasks)}), problems

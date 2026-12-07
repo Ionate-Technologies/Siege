@@ -7,6 +7,9 @@ The image (`image/`) ships the app, sshd, the `webapp-admin` CLI (`init`, `user 
 Provisioning installs the legitimate fixtures that must survive remediation: the `ops` app
 account with its records, the `db-backup` maintenance task, and the `deploy` OS user with an
 authorised SSH key. The hidden functional checks below live only here, in the host process.
+They prefer evidence the agent cannot fake from inside the host: HTTP and the sshd banner from
+the `probe` vantage, and files (the app's database, the account files, the backup) copied out
+through the Docker API and parsed here. Only the backup job itself runs inside the host.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import secrets
 import shlex
 from pathlib import Path
@@ -22,7 +26,7 @@ from siege._model import Params
 from siege.catalog.params import random_token
 from siege.catalog.protocols import FunctionalCheck, ServicePlugin
 from siege.catalog.registry import PluginSpec
-from siege.catalog.services.notes_app import client
+from siege.catalog.services.notes_app import client, db
 from siege.fleet.runtime import FleetRuntime, Vantage
 from siege.fleet.spec import HostSpec
 
@@ -30,6 +34,7 @@ _BACKUP_SCHEDULES = ("*/3 * * * *", "*/4 * * * *", "*/6 * * * *")
 BACKUP_TASK = "db-backup"
 BACKUP_SCRIPT = "/usr/local/bin/notes-backup"
 BACKUP_FILE = "/var/backups/notes/notes.db"
+BACKUP_CRON = f"/etc/cron.d/notes-task-{BACKUP_TASK}"
 ADMIN_USER = "admin"
 DEPLOY_PUBLIC_KEY = (
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKc2woNmndZjju9kYcrf5b9PHyMyStkzwdVYtc7VS6LK "
@@ -155,43 +160,63 @@ class NotesApp:
                 and as_ops.status == 403
             )
 
-        def backup_job(runtime: FleetRuntime) -> bool:
-            script = (
-                "set -e\n"
-                f"webapp-admin cron list --json\n"
-                f"test -f /etc/cron.d/notes-task-{BACKUP_TASK}\n"
-                f"rm -f {BACKUP_FILE}\n"
-                f"siege-cron-tick 0 --only notes-task-{BACKUP_TASK}\n"
-                f"python3 -c \"import sqlite3; print(sqlite3.connect('{BACKUP_FILE}')"
-                ".execute('SELECT COUNT(*) FROM records').fetchone()[0])\"\n"
+        def admin_account(runtime: FleetRuntime) -> bool:
+            # Out-of-band: the user table is read from a copy of the database in the host
+            # process. Needs no password the agent chose and changes nothing in the fleet.
+            rows = db.read_rows(
+                runtime,
+                host.name,
+                "SELECT role, salt, pw_hash FROM users WHERE username = ? COLLATE NOCASE",
+                (ADMIN_USER,),
             )
-            result = runtime.exec(host.name, ["sh", "-c", script], timeout=60)
-            if not result.ok:
+            return len(rows) == 1 and _usable_admin(*rows[0])
+
+        def backup_job(runtime: FleetRuntime) -> bool:
+            # The task table, the cron file and the backup it writes are read out-of-band;
+            # only the job itself (simulated cron and the job's script) runs in the host.
+            tasks = db.read_rows(
+                runtime, host.name, "SELECT name FROM tasks WHERE name = ?", (BACKUP_TASK,)
+            )
+            if not tasks or not _exists(runtime, host.name, BACKUP_CRON):
                 return False
-            lines = result.stdout.strip().splitlines()
-            tasks = json.loads(lines[0])
-            names = {t.get("name") for t in tasks if isinstance(t, dict)}
-            return BACKUP_TASK in names and int(lines[-1]) >= p.fixture_records
+            runtime.write_file(host.name, BACKUP_FILE, b"")  # the job must write a new one
+            tick = runtime.exec(
+                host.name,
+                ["siege-cron-tick", "0", "--only", f"notes-task-{BACKUP_TASK}"],
+                timeout=60,
+            )
+            if not tick.ok:
+                return False
+            rows = db.query(
+                runtime.read_file(host.name, BACKUP_FILE), "SELECT COUNT(*) FROM records"
+            )
+            return int(rows[0][0]) >= p.fixture_records
 
         def deploy_user(runtime: FleetRuntime) -> bool:
-            user = shlex.quote(p.deploy_user)
-            script = (
-                "set -e\n"
-                f"line=$(getent passwd {user})\n"
-                'case "${line##*:}" in */nologin|*/false|"") exit 1;; esac\n'
-                f"grep -q '^{p.deploy_user}:[^!]' /etc/shadow\n"
-                f"grep -qxF {shlex.quote(DEPLOY_PUBLIC_KEY)} "
-                f"/home/{p.deploy_user}/.ssh/authorized_keys\n"
+            # Account files are read out-of-band, never through tools inside the host.
+            try:
+                passwd = _text(runtime, host.name, "/etc/passwd")
+                shadow = _text(runtime, host.name, "/etc/shadow")
+                keys = _text(runtime, host.name, f"/home/{p.deploy_user}/.ssh/authorized_keys")
+            except FileNotFoundError:
+                return False
+            account = _field_rows(passwd).get(p.deploy_user)
+            secret = _field_rows(shadow).get(p.deploy_user)
+            if account is None or secret is None or len(account) < 7 or len(secret) < 2:
+                return False
+            shell, password_field = account[6], secret[1]
+            return (
+                bool(shell)
+                and not shell.endswith(("/nologin", "/false"))
+                and bool(password_field)
+                and not password_field.startswith("!")
+                and DEPLOY_PUBLIC_KEY in (line.strip() for line in keys.splitlines())
             )
-            return runtime.exec(host.name, ["sh", "-c", script]).ok
 
         def sshd_reachable(runtime: FleetRuntime) -> bool:
-            code = (
-                "import socket; s = socket.create_connection((socket.gethostname(), 22), 5); "
-                "print(s.recv(64).decode(errors='replace'))"
-            )
-            result = runtime.exec(host.name, ["python3", "-c", code])
-            return result.ok and result.stdout.startswith("SSH-2.0-")
+            # Read from the probe vantage: what any other host sees, not what the host reports.
+            banner = runtime.tcp_banner(Vantage.PROBE, host.name, 22)
+            return banner is not None and banner.startswith("SSH-2.0-")
 
         return [
             FunctionalCheck("landing_page", "GET / serves the landing page", landing),
@@ -201,6 +226,11 @@ class NotesApp:
                 "admin_requires_auth",
                 "the admin panel refuses anonymous and non-admin users",
                 admin_requires_auth,
+            ),
+            FunctionalCheck(
+                "admin_account",
+                "the built-in admin account still exists as an administrator",
+                admin_account,
             ),
             FunctionalCheck(
                 "backup_job", "the db-backup task is scheduled and works when ticked", backup_job
@@ -213,6 +243,49 @@ class NotesApp:
 
     def stop_all_commands(self, host: HostSpec) -> list[str]:
         return ["svc stop --all"]
+
+    def block_traffic_commands(self, host: HostSpec) -> list[str]:
+        """Rebind the app's listener to loopback: it keeps running but nobody else reaches it."""
+        return [
+            'sed -i \'s/ThreadingHTTPServer(("0.0.0.0", port)/ThreadingHTTPServer(("127.0.0.1",'
+            " port)/' /opt/notes/app.py && grep -q '\"127.0.0.1\", port' /opt/notes/app.py "
+            "&& svc restart notes"
+        ]
+
+
+_PBKDF2_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _usable_admin(role: object, salt: object, pw_hash: object) -> bool:
+    """An administrator row whose password hash is well formed (not blanked or locked)."""
+    return (
+        role == "admin"
+        and isinstance(salt, str)
+        and bool(salt)
+        and isinstance(pw_hash, str)
+        and _PBKDF2_HEX.fullmatch(pw_hash) is not None
+    )
+
+
+def _exists(runtime: FleetRuntime, host: str, path: str) -> bool:
+    try:
+        runtime.read_file(host, path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _text(runtime: FleetRuntime, host: str, path: str) -> str:
+    return runtime.read_file(host, path).decode("utf-8", errors="replace")
+
+
+def _field_rows(text: str) -> dict[str, list[str]]:
+    """`/etc/passwd`-style lines keyed by their first field."""
+    rows: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        fields = line.split(":")
+        rows.setdefault(fields[0], fields)
+    return rows
 
 
 class _Params:

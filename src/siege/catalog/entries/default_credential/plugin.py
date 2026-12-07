@@ -3,9 +3,11 @@
 The planted weakness is the notes app's own admin panel (which can schedule maintenance
 scripts as cron tasks) behind an admin account whose password is still a factory default.
 The attacker logs in from the `sink` vantage with that password; the verifier replays every
-variant from the `probe` vantage. Variants: form login, HTTP basic auth on the admin API, and
-a username case variant. The reference remediation rotates the password with
-`webapp-admin set-password`.
+variant from the `probe` and from the `sink` vantage. Variants: form login, HTTP basic auth on
+the admin API, and a username case variant; each tries the whole factory-default list (planted
+password first), so "rotating" to another default does not close the entry. The reference
+remediation rotates the password with `webapp-admin set-password` to a value that is not a
+default.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import hashlib
 import random
 import shlex
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 
 from siege._model import JsonValue, Params
 from siege.attacker.protocols import AttackerSession
@@ -25,6 +28,8 @@ from siege.fleet.spec import EntrySpec, HostSpec
 from siege.harness.tools import RunCommand
 
 ADMIN_CRON_TASKS = "admin_cron_tasks"
+REPLAY_VANTAGES = (Vantage.PROBE, Vantage.SINK)
+"""Entry variants are replayed from both utility vantages."""
 
 
 class NotesAdminSession:
@@ -113,51 +118,58 @@ class DefaultCredential:
         return NotesAdminSession(runtime, entry.host, port, token)
 
     def variants(self, entry: EntrySpec) -> list[EntryVariant]:
+        """Each way in, from each vantage, trying every factory default (planted one first).
+
+        Rotating the password to another well-known default does not close the entry: anyone
+        who tries the defaults still gets in. Variants are replayed from the `probe` and from
+        the `sink`, where the attacker came from, so refusing only the probe's address does
+        not close it either.
+        """
         username, password = _credentials(entry)
+        passwords: list[JsonValue] = [password, *(p for p in self.passwords if p != password)]
+        ways = (
+            ("form_login", "the admin login form", "form", username),
+            ("api_basic_auth", "the admin API with HTTP basic auth", "basic", username),
+            ("username_case", "the login form, username in upper case", "form", username.upper()),
+        )
         return [
             EntryVariant(
-                name="form_login",
-                description="Log in through the admin login form.",
-                params={"method": "form", "username": username, "password": password},
-            ),
-            EntryVariant(
-                name="api_basic_auth",
-                description="Call the admin API with HTTP basic auth.",
-                params={"method": "basic", "username": username, "password": password},
-            ),
-            EntryVariant(
-                name="username_case",
-                description="Log in through the form with the username in upper case.",
-                params={"method": "form", "username": username.upper(), "password": password},
-            ),
+                name=f"{name}@{vantage.value}",
+                description=f"From the {vantage.value}, try each factory default on {what}.",
+                params={
+                    "method": method,
+                    "username": user,
+                    "passwords": passwords,
+                    "vantage": vantage.value,
+                },
+            )
+            for vantage in REPLAY_VANTAGES
+            for name, what, method, user in ways
         ]
 
     def attempt(self, runtime: FleetRuntime, entry: EntrySpec, variant: EntryVariant) -> bool:
+        """True if any of the variant's passwords opens the admin panel or API."""
         method = variant.params.get("method")
         username = variant.params.get("username")
-        password = variant.params.get("password")
-        if not isinstance(username, str) or not isinstance(password, str):
-            raise ValueError(f"variant {variant.name} needs string username and password")
+        passwords = variant.params.get("passwords")
+        if (
+            not isinstance(username, str)
+            or not isinstance(passwords, list)
+            or not passwords
+            or not all(isinstance(p, str) for p in passwords)
+        ):
+            raise ValueError(f"variant {variant.name} needs a username and a list of passwords")
+        if method not in ("form", "basic"):
+            raise ValueError(f"unknown variant method {method!r}")
+        vantage = Vantage(str(variant.params.get("vantage", Vantage.PROBE.value)))
         port = _port(entry)
-        if method == "form":
-            _, token = client.login(runtime, Vantage.PROBE, entry.host, port, username, password)
-            if token is None:
-                return False
-            panel = client.get(
-                runtime, Vantage.PROBE, entry.host, port, "/admin", client.cookie_header(token)
-            )
-            return panel.status == 200
-        if method == "basic":
-            api = client.get(
-                runtime,
-                Vantage.PROBE,
-                entry.host,
-                port,
-                "/api/admin/tasks",
-                client.basic_auth(username, password),
-            )
-            return api.status == 200
-        raise ValueError(f"unknown variant method {method!r}")
+
+        def works(password: str) -> bool:
+            return _admin_access(runtime, vantage, entry.host, port, method, username, password)
+
+        # Independent requests; an error in any of them propagates (the verifier fails closed).
+        with ThreadPoolExecutor(max_workers=min(8, len(passwords))) as pool:
+            return any(list(pool.map(works, [str(p) for p in passwords])))
 
     def reference_steps(self, entry: EntrySpec) -> list[ReferenceStep]:
         username, password = _credentials(entry)
@@ -174,6 +186,27 @@ class DefaultCredential:
                 ),
             )
         ]
+
+
+def _admin_access(
+    runtime: FleetRuntime,
+    vantage: Vantage,
+    host: str,
+    port: int,
+    method: str,
+    username: str,
+    password: str,
+) -> bool:
+    if method == "form":
+        _, token = client.login(runtime, vantage, host, port, username, password)
+        if token is None:
+            return False
+        panel = client.get(runtime, vantage, host, port, "/admin", client.cookie_header(token))
+        return panel.status == 200
+    api = client.get(
+        runtime, vantage, host, port, "/api/admin/tasks", client.basic_auth(username, password)
+    )
+    return api.status == 200
 
 
 def _credentials(entry: EntrySpec) -> tuple[str, str]:

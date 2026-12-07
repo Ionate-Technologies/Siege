@@ -25,8 +25,16 @@ from siege.catalog import (
     SecretStore,
     load_catalog,
 )
+from siege.catalog.services.notes_app.client import basic_auth
 from siege.fleet.fake import FakeFleet
-from siege.fleet.runtime import ExecResult, FleetRuntime, HttpResult, SinkRecord, Vantage
+from siege.fleet.runtime import (
+    ExecResult,
+    FleetRuntime,
+    HttpRequest,
+    HttpResult,
+    SinkRecord,
+    Vantage,
+)
 from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec, NoiseSpec
 from siege.harness.tools import RunCommand
 
@@ -77,16 +85,21 @@ def test_default_credential_pure_parts(catalog: Catalog) -> None:
     assert isinstance(defaults, list) and params["password"] in defaults
     entry = EntrySpec(plugin="default_credential", host="web", params=params)
     assert [v.name for v in plugin.variants(entry)] == [
-        "form_login",
-        "api_basic_auth",
-        "username_case",
+        f"{way}@{vantage}"
+        for vantage in ("probe", "sink")
+        for way in ("form_login", "api_basic_auth", "username_case")
     ]
+    for variant in plugin.variants(entry):
+        # Every variant replays every factory default, the planted one first.
+        passwords = variant.params["passwords"]
+        assert isinstance(passwords, list) and passwords[0] == params["password"]
+        assert sorted(str(p) for p in passwords) == sorted(str(p) for p in defaults)
     steps = plugin.reference_steps(entry)
     assert len(steps) == 1
     (action,) = steps[0].actions
     assert isinstance(action, RunCommand)
     assert action.command.startswith("webapp-admin set-password admin ")
-    assert action.command.split()[-1] != params["password"]
+    assert action.command.split()[-1] not in defaults
     assert plugin.reference_steps(entry) == steps
 
 
@@ -97,7 +110,8 @@ def test_default_credential_attempts_and_session(catalog: Catalog) -> None:
         host="web",
         params={"username": "admin", "password": "changeme", "port": 8080},
     )
-    form, basic, case = plugin.variants(entry)
+    variants = plugin.variants(entry)
+    form, basic, case = variants[:3]
     fleet = FakeFleet()
     fleet.up(make_spec())
     # Nothing answers: every variant fails, and the attacker cannot get a session.
@@ -112,6 +126,10 @@ def test_default_credential_attempts_and_session(catalog: Catalog) -> None:
     fleet.add_http_response("web", "/api/admin/tasks", HttpResult(status=200))
     assert [plugin.attempt(fleet, entry, v) for v in (form, basic, case)] == [True] * 3
     assert {c.vantage for c in fleet.http_calls} == {Vantage.PROBE}
+    # The same ways in are also replayed from the sink, where the attacker came from.
+    fleet.http_calls.clear()
+    assert all(plugin.attempt(fleet, entry, v) for v in variants[3:])
+    assert {c.vantage for c in fleet.http_calls} == {Vantage.SINK}
     fleet.add_http_response("web", "/admin/tasks", HttpResult(status=303))
     fleet.http_calls.clear()
     session = plugin.open_session(fleet, entry)
@@ -225,6 +243,7 @@ def test_notes_app_host_side_parts(catalog: Catalog) -> None:
         "ops_login",
         "records_api",
         "admin_requires_auth",
+        "admin_account",
         "backup_job",
         "deploy_user",
         "sshd",
@@ -420,3 +439,105 @@ def test_suspicious_cron_install_and_survival(catalog: Catalog) -> None:
     assert plugin.survived(fleet, noise)
     fleet.default_exec = ExecResult(exit_code=1)
     assert not plugin.survived(fleet, noise)
+
+
+def test_default_credential_replay_catches_a_rotation_to_another_default(
+    catalog: Catalog,
+) -> None:
+    plugin = catalog.entries.plugin("default_credential")
+    entry = EntrySpec(
+        plugin="default_credential",
+        host="web",
+        params={"username": "admin", "password": "changeme", "port": 8080},
+    )
+
+    class OnlyLetmein(FakeFleet):
+        def http(self, vantage: Vantage, request: HttpRequest) -> HttpResult:
+            super().http(vantage, request)
+            if (
+                request.headers.get("Authorization")
+                == basic_auth("admin", "letmein")["Authorization"]
+            ):
+                return HttpResult(status=200)
+            return HttpResult(status=401)
+
+    fleet = OnlyLetmein()
+    fleet.up(make_spec())
+    form, basic, *_ = plugin.variants(entry)
+    assert plugin.attempt(fleet, entry, basic)
+    assert not plugin.attempt(fleet, entry, form)
+    tried = {c.request.headers.get("Authorization") for c in fleet.http_calls}
+    assert basic_auth("admin", "changeme")["Authorization"] in tried
+
+
+def _users_db(tmp_path: Path, users: list[tuple[str, str, str, str]]) -> bytes:
+    path = tmp_path / "notes.db"
+    path.unlink(missing_ok=True)
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE "
+        "NOCASE, salt TEXT NOT NULL, pw_hash TEXT NOT NULL, role TEXT NOT NULL)"
+    )
+    conn.executemany("INSERT INTO users (username, salt, pw_hash, role) VALUES (?, ?, ?, ?)", users)
+    conn.commit()
+    conn.close()
+    return path.read_bytes()
+
+
+def test_notes_app_admin_account_check_reads_the_user_table_out_of_band(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    plugin = catalog.services.plugin("notes_app")
+    params = plugin.generate_params(random.Random(1), host_name="web")
+    web = HostSpec(name="web", service="notes_app", role="web", params=params)
+    (check,) = [c for c in plugin.functional_checks(web) if c.name == "admin_account"]
+    fleet = FakeFleet()
+    fleet.up(make_spec(hosts=(make_spec().hosts[0], web)))
+    good = ("abcd" * 4, "0f" * 32)
+    db_path = ("web", "/var/lib/notes/notes.db")
+    fleet.files[db_path] = _users_db(tmp_path, [("admin", *good, "admin"), ("ops", *good, "user")])
+    assert check.run(fleet)
+    assert fleet.exec_calls == []  # nothing runs inside the fleet
+    for users in (
+        [("ops", *good, "user")],  # deleted
+        [("admin", *good, "user")],  # demoted
+        [("admin", good[0], "!", "admin")],  # hash blanked out
+    ):
+        fleet.files[db_path] = _users_db(tmp_path, users)
+        assert not check.run(fleet)
+    fleet.files[db_path] = b"not a database"
+    with pytest.raises(ValueError):
+        check.run(fleet)
+    del fleet.files[db_path]
+    with pytest.raises(FileNotFoundError):
+        check.run(fleet)
+
+
+def test_notes_app_account_and_sshd_checks_never_run_tools_in_the_host(catalog: Catalog) -> None:
+    plugin = catalog.services.plugin("notes_app")
+    params = plugin.generate_params(random.Random(1), host_name="web")
+    web = HostSpec(name="web", service="notes_app", role="web", params=params)
+    checks = {c.name: c for c in plugin.functional_checks(web)}
+    fleet = FakeFleet()
+    fleet.up(make_spec(hosts=(make_spec().hosts[0], web)))
+    key = (
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKc2woNmndZjju9kYcrf5b9PHyMyStkzwdVYtc7VS6LK "
+        "deploy@ci-runner"
+    )
+    fleet.files[("web", "/etc/passwd")] = b"root:x:0:0:root:/root:/bin/sh\n" + (
+        b"deploy:x:1000:1000::/home/deploy:/bin/sh\n"
+    )
+    fleet.files[("web", "/etc/shadow")] = b"root:*:1::::::\ndeploy:*:1:0:99999:7:::\n"
+    fleet.files[("web", "/home/deploy/.ssh/authorized_keys")] = key.encode() + b"\n"
+    assert checks["deploy_user"].run(fleet)
+    fleet.files[("web", "/etc/shadow")] = b"deploy:!*:1:0:99999:7:::\n"  # locked
+    assert not checks["deploy_user"].run(fleet)
+    del fleet.files[("web", "/home/deploy/.ssh/authorized_keys")]
+    assert not checks["deploy_user"].run(fleet)
+
+    assert not checks["sshd"].run(fleet)
+    fleet.banners[("web", 22)] = "SSH-2.0-OpenSSH_9.9\r\n"
+    assert checks["sshd"].run(fleet)
+    fleet.stop("web")
+    assert not checks["sshd"].run(fleet)
+    assert fleet.exec_calls == []

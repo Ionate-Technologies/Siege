@@ -84,7 +84,7 @@ Each phase lists its steps and an exit test. A phase is done only when its exit 
 
 Goal: the whole repo shape exists and one rung-1 episode runs end to end.
 
-- [ ] Project skeleton: `pyproject.toml`, licences (Apache-2.0 code, CC-BY-4.0 assets), README with safety note, CI workflow.
+- [x] Project skeleton: `pyproject.toml`, licences (Apache-2.0 code, CC-BY-4.0 assets), README with safety note, CI workflow.
 - [ ] Typed interfaces for every module: fleet, catalog, attacker, verifier, gates, harness, adapters, trajectory, splits, evals, CLI.
 - [x] Plugin registries with folder discovery; a marked seam for importing external service apps.
 - [x] Rung definitions as config (`src/siege/rungs.yaml`, package data), all four rungs.
@@ -92,9 +92,9 @@ Goal: the whole repo shape exists and one rung-1 episode runs end to end.
 - [x] One entry (default credential), one foothold (cron callback to the sink), one dormant playbook, benign noise that must survive.
 - [x] Verifier with all five reward conditions and the re-entry phase for this case.
 - [x] Scripted agents: `reference`, `noop`, `nuke`. Trajectory JSONL written for each.
-- [ ] Every admission gate as a separate check; mutant-kill gate stubbed. `siege gates` writes a report.
-- [ ] Evals maths: pass@1, Wilson 95% interval, exact McNemar, breakdowns.
-- [ ] Stubs: OpenHands and Prime Hub adapters, training, viewer.
+- [x] Every admission gate as a separate check; mutant-kill gate stubbed. `siege gates` writes a report.
+- [x] Evals maths: pass@1, Wilson 95% interval, exact McNemar, breakdowns.
+- [x] Stubs: OpenHands and Prime Hub adapters, training, viewer.
 
 Exit test: `siege run --seed 1 --rung 1` scores 1 for `reference`, 0 for `noop`, 0 for `nuke`; `siege gates --seeds 1-5 --rung 1` passes; the same seed gives an identical fleet spec and score twice; pytest, ruff and mypy pass.
 
