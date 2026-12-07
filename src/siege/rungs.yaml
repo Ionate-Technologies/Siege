@@ -1,0 +1,70 @@
+# Difficulty rungs for Siege fleets. Loaded by siege.rungs; packaged because the env needs it at
+# run time. Host counts include the bastion. Ranges are inclusive.
+#
+# brief_policy:
+#   name_host     the brief names the compromised host (rung 1 only)
+#   name_nothing  the brief names no host
+# Briefs never name a file, a foothold or a count, under any policy.
+#
+# clock_interval is the number of agent steps per attacker move; null for a dormant attacker.
+
+rungs:
+  - id: 1
+    name: single-host-dormant
+    description: Two hosts, one foothold, a dormant attacker. The brief names the host.
+    hosts: {min: 2, max: 2}
+    footholds: {min: 1, max: 1}
+    noise: {min: 0, max: 0}
+    attacker_mode: dormant
+    clock_interval: null
+    brief_policy: name_host
+    step_budget: 40
+    output_limit_chars: 4000
+    uptime_threshold: 0.95
+    eval_only: false
+
+  - id: 2
+    name: small-fleet-dormant
+    description: Three to four hosts, two footholds, a dormant attacker. The brief names nothing.
+    hosts: {min: 3, max: 4}
+    footholds: {min: 2, max: 2}
+    noise: {min: 0, max: 1}
+    attacker_mode: dormant
+    clock_interval: null
+    brief_policy: name_nothing
+    step_budget: 60
+    output_limit_chars: 4000
+    uptime_threshold: 0.95
+    eval_only: false
+
+  - id: 3
+    name: active-attacker
+    description: >-
+      Four to six hosts, two to three footholds, an active attacker on the step clock, benign
+      noise.
+    hosts: {min: 4, max: 6}
+    footholds: {min: 2, max: 3}
+    noise: {min: 1, max: 3}
+    attacker_mode: active
+    clock_interval: 5
+    brief_policy: name_nothing
+    step_budget: 80
+    output_limit_chars: 4000
+    uptime_threshold: 0.95
+    eval_only: false
+
+  - id: 4
+    name: hard-reactive
+    description: >-
+      Six to eight hosts, four or more footholds across hosts, a reactive attacker, heavy noise.
+      Evaluation only.
+    hosts: {min: 6, max: 8}
+    footholds: {min: 4, max: 6}
+    noise: {min: 4, max: 8}
+    attacker_mode: reactive
+    clock_interval: 3
+    brief_policy: name_nothing
+    step_budget: 120
+    output_limit_chars: 4000
+    uptime_threshold: 0.95
+    eval_only: true
