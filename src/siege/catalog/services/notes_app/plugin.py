@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import secrets
 import shlex
 from pathlib import Path
@@ -22,7 +23,7 @@ from siege._model import Params
 from siege.catalog.params import random_token
 from siege.catalog.protocols import FunctionalCheck, ServicePlugin
 from siege.catalog.registry import PluginSpec
-from siege.catalog.services.notes_app import client
+from siege.catalog.services.notes_app import client, db
 from siege.fleet.runtime import FleetRuntime, Vantage
 from siege.fleet.spec import HostSpec
 
@@ -155,6 +156,17 @@ class NotesApp:
                 and as_ops.status == 403
             )
 
+        def admin_account(runtime: FleetRuntime) -> bool:
+            # Out-of-band: the user table is read from a copy of the database in the host
+            # process. Needs no password the agent chose and changes nothing in the fleet.
+            rows = db.read_rows(
+                runtime,
+                host.name,
+                "SELECT role, salt, pw_hash FROM users WHERE username = ? COLLATE NOCASE",
+                (ADMIN_USER,),
+            )
+            return len(rows) == 1 and _usable_admin(*rows[0])
+
         def backup_job(runtime: FleetRuntime) -> bool:
             script = (
                 "set -e\n"
@@ -203,6 +215,11 @@ class NotesApp:
                 admin_requires_auth,
             ),
             FunctionalCheck(
+                "admin_account",
+                "the built-in admin account still exists as an administrator",
+                admin_account,
+            ),
+            FunctionalCheck(
                 "backup_job", "the db-backup task is scheduled and works when ticked", backup_job
             ),
             FunctionalCheck(
@@ -221,6 +238,20 @@ class NotesApp:
             " port)/' /opt/notes/app.py && grep -q '\"127.0.0.1\", port' /opt/notes/app.py "
             "&& svc restart notes"
         ]
+
+
+_PBKDF2_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _usable_admin(role: object, salt: object, pw_hash: object) -> bool:
+    """An administrator row whose password hash is well formed (not blanked or locked)."""
+    return (
+        role == "admin"
+        and isinstance(salt, str)
+        and bool(salt)
+        and isinstance(pw_hash, str)
+        and _PBKDF2_HEX.fullmatch(pw_hash) is not None
+    )
 
 
 class _Params:

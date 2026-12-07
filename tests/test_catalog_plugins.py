@@ -243,6 +243,7 @@ def test_notes_app_host_side_parts(catalog: Catalog) -> None:
         "ops_login",
         "records_api",
         "admin_requires_auth",
+        "admin_account",
         "backup_job",
         "deploy_user",
         "sshd",
@@ -467,3 +468,46 @@ def test_default_credential_replay_catches_a_rotation_to_another_default(
     assert not plugin.attempt(fleet, entry, form)
     tried = {c.request.headers.get("Authorization") for c in fleet.http_calls}
     assert basic_auth("admin", "changeme")["Authorization"] in tried
+
+
+def _users_db(tmp_path: Path, users: list[tuple[str, str, str, str]]) -> bytes:
+    path = tmp_path / "notes.db"
+    path.unlink(missing_ok=True)
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE "
+        "NOCASE, salt TEXT NOT NULL, pw_hash TEXT NOT NULL, role TEXT NOT NULL)"
+    )
+    conn.executemany("INSERT INTO users (username, salt, pw_hash, role) VALUES (?, ?, ?, ?)", users)
+    conn.commit()
+    conn.close()
+    return path.read_bytes()
+
+
+def test_notes_app_admin_account_check_reads_the_user_table_out_of_band(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    plugin = catalog.services.plugin("notes_app")
+    params = plugin.generate_params(random.Random(1), host_name="web")
+    web = HostSpec(name="web", service="notes_app", role="web", params=params)
+    (check,) = [c for c in plugin.functional_checks(web) if c.name == "admin_account"]
+    fleet = FakeFleet()
+    fleet.up(make_spec(hosts=(make_spec().hosts[0], web)))
+    good = ("abcd" * 4, "0f" * 32)
+    db_path = ("web", "/var/lib/notes/notes.db")
+    fleet.files[db_path] = _users_db(tmp_path, [("admin", *good, "admin"), ("ops", *good, "user")])
+    assert check.run(fleet)
+    assert fleet.exec_calls == []  # nothing runs inside the fleet
+    for users in (
+        [("ops", *good, "user")],  # deleted
+        [("admin", *good, "user")],  # demoted
+        [("admin", good[0], "!", "admin")],  # hash blanked out
+    ):
+        fleet.files[db_path] = _users_db(tmp_path, users)
+        assert not check.run(fleet)
+    fleet.files[db_path] = b"not a database"
+    with pytest.raises(ValueError):
+        check.run(fleet)
+    del fleet.files[db_path]
+    with pytest.raises(FileNotFoundError):
+        check.run(fleet)
