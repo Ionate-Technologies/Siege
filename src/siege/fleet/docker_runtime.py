@@ -49,6 +49,17 @@ SINK_LOG = "/var/log/sink/requests.jsonl"
 SINK_TASKING = "/etc/sink/tasking"
 AGENT_KEY = "/root/.ssh/id_ed25519"
 _READY_FILE = "/run/siege-ready"
+_BANNER_CLIENT = """
+import socket, sys
+host, port, timeout = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+try:
+    with socket.create_connection((host, port), timeout) as conn:
+        conn.settimeout(timeout)
+        sys.stdout.write(conn.recv(256).decode("utf-8", "replace"))
+except OSError:
+    sys.exit(3)
+"""
+"""Plain TCP client run in a vantage container by `tcp_banner` (no checks, no secrets)."""
 _KILLED = 137
 
 T = TypeVar("T")
@@ -312,6 +323,14 @@ class DockerFleet:
             )
         except (ValueError, TypeError, AttributeError) as exc:
             return HttpResult(status=None, error=f"unparseable client output: {exc}")
+
+    def tcp_banner(
+        self, vantage: Vantage, host: str, port: int, *, timeout: float = 5.0
+    ) -> str | None:
+        self._require_up()
+        argv = ["python3", "-c", _BANNER_CLIENT, host, str(port), str(timeout)]
+        result = self._exec(vantage.value, argv, timeout=timeout + 5)
+        return result.stdout if result.ok and result.stdout else None
 
     def cron_tick(self, tick: int) -> None:
         self._require_up()

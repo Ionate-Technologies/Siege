@@ -66,6 +66,8 @@ class FakeFleet:
     sink_tasking: str | None = None
     files: dict[tuple[str, str], bytes] = field(default_factory=dict)
     sink_log: list[SinkRecord] = field(default_factory=list)
+    banners: dict[tuple[str, int], str] = field(default_factory=dict)
+    """What `tcp_banner` returns for `(host, port)` while the host runs (None if unlisted)."""
     _running: dict[str, bool] = field(default_factory=dict)
     _exec_responses: dict[tuple[str, tuple[str, ...]], ExecResult] = field(default_factory=dict)
     _exec_handlers: list[ExecHandler] = field(default_factory=list)
@@ -145,6 +147,14 @@ class FakeFleet:
         if not self._running.get(request.host, False):
             return HttpResult(status=None, error=f"host {request.host} unreachable")
         return self._http_responses.get((request.host, request.path), self.default_http)
+
+    def tcp_banner(
+        self, vantage: Vantage, host: str, port: int, *, timeout: float = 5.0
+    ) -> str | None:
+        self._require_up()
+        if not self._running.get(host, False):
+            return None
+        return self.banners.get((host, port))
 
     def cron_tick(self, tick: int) -> None:
         self._require_up()
