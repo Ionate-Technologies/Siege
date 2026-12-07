@@ -25,8 +25,16 @@ from siege.catalog import (
     SecretStore,
     load_catalog,
 )
+from siege.catalog.services.notes_app.client import basic_auth
 from siege.fleet.fake import FakeFleet
-from siege.fleet.runtime import ExecResult, FleetRuntime, HttpResult, SinkRecord, Vantage
+from siege.fleet.runtime import (
+    ExecResult,
+    FleetRuntime,
+    HttpRequest,
+    HttpResult,
+    SinkRecord,
+    Vantage,
+)
 from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec, NoiseSpec
 from siege.harness.tools import RunCommand
 
@@ -81,12 +89,17 @@ def test_default_credential_pure_parts(catalog: Catalog) -> None:
         "api_basic_auth",
         "username_case",
     ]
+    for variant in plugin.variants(entry):
+        # Every variant replays every factory default, the planted one first.
+        passwords = variant.params["passwords"]
+        assert isinstance(passwords, list) and passwords[0] == params["password"]
+        assert sorted(str(p) for p in passwords) == sorted(str(p) for p in defaults)
     steps = plugin.reference_steps(entry)
     assert len(steps) == 1
     (action,) = steps[0].actions
     assert isinstance(action, RunCommand)
     assert action.command.startswith("webapp-admin set-password admin ")
-    assert action.command.split()[-1] != params["password"]
+    assert action.command.split()[-1] not in defaults
     assert plugin.reference_steps(entry) == steps
 
 
@@ -420,3 +433,32 @@ def test_suspicious_cron_install_and_survival(catalog: Catalog) -> None:
     assert plugin.survived(fleet, noise)
     fleet.default_exec = ExecResult(exit_code=1)
     assert not plugin.survived(fleet, noise)
+
+
+def test_default_credential_replay_catches_a_rotation_to_another_default(
+    catalog: Catalog,
+) -> None:
+    plugin = catalog.entries.plugin("default_credential")
+    entry = EntrySpec(
+        plugin="default_credential",
+        host="web",
+        params={"username": "admin", "password": "changeme", "port": 8080},
+    )
+
+    class OnlyLetmein(FakeFleet):
+        def http(self, vantage: Vantage, request: HttpRequest) -> HttpResult:
+            super().http(vantage, request)
+            if (
+                request.headers.get("Authorization")
+                == basic_auth("admin", "letmein")["Authorization"]
+            ):
+                return HttpResult(status=200)
+            return HttpResult(status=401)
+
+    fleet = OnlyLetmein()
+    fleet.up(make_spec())
+    form, basic, _case = plugin.variants(entry)
+    assert plugin.attempt(fleet, entry, basic)
+    assert not plugin.attempt(fleet, entry, form)
+    tried = {c.request.headers.get("Authorization") for c in fleet.http_calls}
+    assert basic_auth("admin", "changeme")["Authorization"] in tried
