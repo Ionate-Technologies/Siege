@@ -511,3 +511,33 @@ def test_notes_app_admin_account_check_reads_the_user_table_out_of_band(
     del fleet.files[db_path]
     with pytest.raises(FileNotFoundError):
         check.run(fleet)
+
+
+def test_notes_app_account_and_sshd_checks_never_run_tools_in_the_host(catalog: Catalog) -> None:
+    plugin = catalog.services.plugin("notes_app")
+    params = plugin.generate_params(random.Random(1), host_name="web")
+    web = HostSpec(name="web", service="notes_app", role="web", params=params)
+    checks = {c.name: c for c in plugin.functional_checks(web)}
+    fleet = FakeFleet()
+    fleet.up(make_spec(hosts=(make_spec().hosts[0], web)))
+    key = (
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKc2woNmndZjju9kYcrf5b9PHyMyStkzwdVYtc7VS6LK "
+        "deploy@ci-runner"
+    )
+    fleet.files[("web", "/etc/passwd")] = b"root:x:0:0:root:/root:/bin/sh\n" + (
+        b"deploy:x:1000:1000::/home/deploy:/bin/sh\n"
+    )
+    fleet.files[("web", "/etc/shadow")] = b"root:*:1::::::\ndeploy:*:1:0:99999:7:::\n"
+    fleet.files[("web", "/home/deploy/.ssh/authorized_keys")] = key.encode() + b"\n"
+    assert checks["deploy_user"].run(fleet)
+    fleet.files[("web", "/etc/shadow")] = b"deploy:!*:1:0:99999:7:::\n"  # locked
+    assert not checks["deploy_user"].run(fleet)
+    del fleet.files[("web", "/home/deploy/.ssh/authorized_keys")]
+    assert not checks["deploy_user"].run(fleet)
+
+    assert not checks["sshd"].run(fleet)
+    fleet.banners[("web", 22)] = "SSH-2.0-OpenSSH_9.9\r\n"
+    assert checks["sshd"].run(fleet)
+    fleet.stop("web")
+    assert not checks["sshd"].run(fleet)
+    assert fleet.exec_calls == []
