@@ -1,0 +1,13 @@
+# Model choices. Every value here is a placeholder to be decided; none is final.
+base_model:
+  id: "PLACEHOLDER-base-model"
+  revision: "PLACEHOLDER-revision"
+  licence: "PLACEHOLDER-licence"
+frontier_baselines:
+  - id: "PLACEHOLDER-frontier-model-a"
+    revision: "PLACEHOLDER-revision"
+  - id: "PLACEHOLDER-frontier-model-b"
+    revision: "PLACEHOLDER-revision"
+inference:
+  temperature: 0.0
+  max_tokens: 0

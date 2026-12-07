@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Siege trajectory viewer</title>
+<style>
+  body { font-family: sans-serif; margin: 1rem; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+  th, td { border: 1px solid #bbb; padding: 2px 6px; text-align: left; vertical-align: top; }
+  .agent { background: #e3f0ff; }
+  .attacker { background: #ffe3e3; }
+  .env { background: #eeeeee; }
+  .verifier { background: #e3ffe6; }
+  #header, #score { margin-top: 1rem; font-family: monospace; }
+  #error { color: #b00020; }
+</style>
+</head>
+<body>
+<h1>Siege trajectory viewer</h1>
+<p>Placeholder. Choose a trajectory JSONL file; it is read locally and not uploaded.</p>
+<input type="file" id="file" accept=".jsonl,.json,.txt">
+<p id="error"></p>
+<div id="header"></div>
+<table id="timeline" hidden>
+  <thead><tr><th>seq</th><th>step</th><th>actor</th><th>kind</th><th>data</th></tr></thead>
+  <tbody></tbody>
+</table>
+<div id="score"></div>
+<script>
+(function () {
+  var ACTORS = ["agent", "attacker", "env", "verifier"];
+  var input = document.getElementById("file");
+  var errorEl = document.getElementById("error");
+  var headerEl = document.getElementById("header");
+  var scoreEl = document.getElementById("score");
+  var table = document.getElementById("timeline");
+  var body = table.querySelector("tbody");
+
+  function cell(row, text, cls) {
+    var td = document.createElement("td");
+    if (cls) { td.className = cls; }
+    td.textContent = text;
+    row.appendChild(td);
+    return td;
+  }
+
+  function render(text) {
+    errorEl.textContent = "";
+    headerEl.textContent = "";
+    scoreEl.textContent = "";
+    body.textContent = "";
+    var lines = text.split(/\r?\n/).filter(function (l) { return l.trim() !== ""; });
+    if (lines.length === 0) { errorEl.textContent = "Empty file."; return; }
+    var records = [];
+    for (var i = 0; i < lines.length; i++) {
+      try { records.push(JSON.parse(lines[i])); }
+      catch (e) { errorEl.textContent = "Line " + (i + 1) + " is not valid JSON."; return; }
+    }
+    headerEl.textContent = "Header: " + JSON.stringify(records[0]);
+    var last = records.length > 1 ? records[records.length - 1] : null;
+    var events = records.slice(1, last ? records.length - 1 : records.length);
+    events.forEach(function (ev) {
+      var tr = document.createElement("tr");
+      var actor = ACTORS.indexOf(ev.actor) >= 0 ? ev.actor : "";
+      if (actor) { tr.className = actor; }
+      cell(tr, String(ev.seq));
+      cell(tr, String(ev.step));
+      cell(tr, String(ev.actor));
+      cell(tr, String(ev.kind));
+      var td = document.createElement("td");
+      var pre = document.createElement("pre");
+      pre.textContent = JSON.stringify(ev.data, null, 1);
+      td.appendChild(pre);
+      tr.appendChild(td);
+      body.appendChild(tr);
+    });
+    table.hidden = false;
+    if (last) { scoreEl.textContent = "Score: " + JSON.stringify(last); }
+  }
+
+  input.addEventListener("change", function () {
+    var f = input.files && input.files[0];
+    if (!f) { return; }
+    var reader = new FileReader();
+    reader.onload = function () { render(String(reader.result)); };
+    reader.onerror = function () { errorEl.textContent = "Could not read file."; };
+    reader.readAsText(f);
+  });
+})();
+</script>
+</body>
+</html>
