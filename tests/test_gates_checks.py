@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+import pytest
 from gates_helpers import stub_context
 
 from siege.catalog import load_catalog
@@ -123,3 +124,17 @@ def test_determinism_replays_reference_and_noop() -> None:
     assert result.status is GateStatus.PASS, result.detail
     assert [o.agent for o in ctx.episodes] == ["reference", "reference", "noop", "noop"]
     assert "regenerates identically" in result.detail
+
+
+def test_mutant_kill_rate_is_a_stub() -> None:
+    from siege.gates.checks.mutant_kill_rate import GATE as MUTANTS
+    from siege.gates.checks.mutant_kill_rate import MUTANT_KILL_THRESHOLD, mutant_kill_rate
+
+    ctx = stub_context()
+    result = run_gate(MUTANTS, ctx)
+    assert result.status is GateStatus.STUB
+    assert "Phase 3" in result.detail and "70%" in result.detail
+    assert MUTANT_KILL_THRESHOLD == 0.70
+    assert ctx.episodes == []
+    with pytest.raises(NotImplementedError):
+        mutant_kill_rate(ctx.spec, "app")
