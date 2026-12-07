@@ -1,0 +1,3 @@
+#!/bin/sh
+# Scheduled backup of the notes database (installed as the `db-backup` maintenance task).
+exec webapp-admin backup /var/backups/notes/notes.db
