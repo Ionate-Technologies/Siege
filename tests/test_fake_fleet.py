@@ -1,5 +1,7 @@
 """FakeFleet: the in-memory runtime used by unit tests."""
 
+from pathlib import Path
+
 import pytest
 from factories import make_spec
 
@@ -88,3 +90,10 @@ def test_http_sink_restart_and_down() -> None:
     fleet.down()
     with pytest.raises(RuntimeError):
         fleet.hosts()
+
+
+def test_external_app_seam_not_implemented(tmp_path: Path) -> None:
+    from siege.fleet.external import load_external_apps
+
+    with pytest.raises(NotImplementedError):
+        load_external_apps(tmp_path)
