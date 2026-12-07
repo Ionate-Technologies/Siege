@@ -1,4 +1,4 @@
-"""CLI commands exist with their final options; the unfinished ones report 'not implemented'."""
+"""CLI commands exist with their final options and report usage errors with exit code 2."""
 
 from pathlib import Path
 
@@ -8,26 +8,15 @@ from typer.testing import CliRunner
 
 from siege.catalog import Catalog
 from siege.cli import app
+from siege.commands import gates as gates_command
 from siege.commands import run as run_command
-from siege.commands.common import NOT_IMPLEMENTED_EXIT_CODE, parse_seed_range
+from siege.commands.common import parse_seed_range
 from siege.env import SiegeEnv
 from siege.fleet.fake import FakeFleet
 from siege.fleet.runtime import FleetRuntime
 from siege.trajectory import read_trajectory
 
 runner = CliRunner()
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["gates", "--seeds", "1-5", "--rung", "1", "--out", "reports"],
-    ],
-)
-def test_commands_not_implemented_yet(argv: list[str]) -> None:
-    result = runner.invoke(app, argv)
-    assert result.exit_code == NOT_IMPLEMENTED_EXIT_CODE
-    assert "not implemented yet" in result.output
 
 
 @pytest.mark.parametrize("name", ["run", "gates", "split", "eval", "replay"])
@@ -94,3 +83,70 @@ def test_run_rejects_unplayable_and_unknown_rungs(tmp_path: Path) -> None:
     result = runner.invoke(app, ["run", "--seed", "1", "--rung", "9", "--out", str(tmp_path)])
     assert result.exit_code == 2
     assert "unknown rung" in result.output
+
+
+# -- siege gates --------------------------------------------------------------------------------
+
+
+def test_gates_usage_errors_exit_2(tmp_path: Path) -> None:
+    out = ["--out", str(tmp_path)]
+    for argv, text in (
+        (["gates", "--seeds", "1-2", "--rung", "9", *out], "unknown rung"),
+        (["gates", "--seeds", "1-2", "--rung", "2", *out], "not playable yet"),
+        (["gates", "--seeds", "1", "--gate", "no_such_gate", *out], "unknown gate"),
+    ):
+        result = runner.invoke(app, argv)
+        assert result.exit_code == 2, result.output
+        assert text in result.output
+    assert runner.invoke(app, ["gates", "--seeds", "5-1"]).exit_code == 2
+    assert not list(tmp_path.iterdir())  # nothing ran, nothing written
+
+
+def _stub_gates(monkeypatch: pytest.MonkeyPatch, *, explode_on: int | None) -> None:
+    from gates_helpers import fake_runtime, stub_env
+
+    from siege.gates.base import GateContext, GateResult, GateStatus
+    from siege.gates.checks.mutant_kill_rate import GATE as MUTANTS
+    from siege.gates.checks.untouched_scores_zero import GATE as UNTOUCHED
+
+    class Explodes:
+        name = "explodes"
+        description = "raises on one seed"
+
+        def check(self, ctx: GateContext) -> GateResult:
+            if ctx.seed == explode_on:
+                raise RuntimeError("kaboom")
+            return GateResult(name=self.name, status=GateStatus.PASS)
+
+    overrides = {
+        "catalog": stub_catalog(),
+        "env_factory": stub_env,
+        "runtime_factory": fake_runtime,
+        "available": [UNTOUCHED, Explodes(), MUTANTS],
+    }
+    monkeypatch.setattr(gates_command, "_runner_overrides", lambda: overrides)
+
+
+def test_gates_writes_reports_and_exits_0_when_every_seed_is_admitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_gates(monkeypatch, explode_on=None)
+    result = runner.invoke(app, ["gates", "--seeds", "1-2", "--out", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert sum(line.startswith("seed ") for line in lines) == 6  # one per gate per seed
+    assert "mutant_kill_rate" in result.output and "STUB" in result.output
+    assert "2/2 seeds admitted" in result.output
+    assert (tmp_path / "gates-rung1-seeds1-2.json").is_file()
+    assert (tmp_path / "gates-rung1-seeds1-2.md").is_file()
+
+
+def test_gates_exits_1_when_a_seed_is_not_admitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_gates(monkeypatch, explode_on=2)
+    argv = ["gates", "--seeds", "1-2", "--out", str(tmp_path), "--gate", "explodes"]
+    result = runner.invoke(app, argv)
+    assert result.exit_code == 1, result.output
+    assert "kaboom" in result.output and "1/2 seeds admitted" in result.output
+    assert "subset of gates" in result.output
