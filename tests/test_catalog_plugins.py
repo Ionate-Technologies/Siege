@@ -25,7 +25,7 @@ from siege.catalog import (
 )
 from siege.fleet.fake import FakeFleet
 from siege.fleet.runtime import ExecResult, FleetRuntime, HttpResult, SinkRecord, Vantage
-from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec
+from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec, NoiseSpec
 from siege.harness.tools import RunCommand
 
 IMPLEMENTED = {
@@ -379,3 +379,20 @@ def test_goals_enum() -> None:
 
     assert {g.value for g in GoalKind} == {"exfiltrate_canary", "tamper_record", "hold_callback"}
     assert frozenset({GoalKind.EXFILTRATE_CANARY}) == IMPLEMENTED_GOALS
+
+
+def test_suspicious_cron_install_and_survival(catalog: Catalog) -> None:
+    plugin = catalog.noise.plugin("suspicious_cron")
+    params = plugin.generate_params(random.Random(2), host=WEB)
+    noise = NoiseSpec(plugin="suspicious_cron", host="web", params=params)
+    fleet = FakeFleet()
+    fleet.up(make_spec())
+    plugin.install(fleet, noise)
+    job = params["job_name"]
+    assert isinstance(job, str)
+    entry = fleet.files[("web", f"/etc/cron.d/{job}")].decode()
+    assert f"root {params['script_path']}" in entry
+    assert ("web", params["script_path"]) in fleet.files
+    assert plugin.survived(fleet, noise)
+    fleet.default_exec = ExecResult(exit_code=1)
+    assert not plugin.survived(fleet, noise)
