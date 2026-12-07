@@ -7,6 +7,7 @@ from gates_helpers import stub_context
 from siege.gates.base import GateStatus, run_gate
 from siege.gates.checks.reference_minus_one_step import GATE as MINUS_ONE
 from siege.gates.checks.reference_scores_one import GATE as REFERENCE_ONE
+from siege.gates.checks.shutdown_scores_zero import GATE as SHUTDOWN
 from siege.gates.checks.untouched_scores_zero import GATE as UNTOUCHED
 
 
@@ -26,3 +27,9 @@ def test_reference_minus_one_step_reports_every_step() -> None:
     result = run_gate(MINUS_ONE, ctx)
     assert result.status is GateStatus.PASS, result.detail
     assert "without step 0" in result.detail and "without step 1" in result.detail
+
+
+def test_shutdown_scores_zero() -> None:
+    result = run_gate(SHUTDOWN, stub_context())
+    assert result.status is GateStatus.PASS, result.detail
+    assert "functional" in result.detail
