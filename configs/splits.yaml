@@ -1,0 +1,41 @@
+# Split definitions. Every value here is a placeholder to be decided; none is final.
+# Tiers: T1 new fleets, T2 unseen service apps, T3 unseen playbooks and foothold types.
+# "*" in a partition means every catalogue id of that kind.
+# Rung 4 appears only in heldout_hard.
+splits:
+  train:
+    rungs: [1, 2, 3]
+    seed_range: [0, 0]
+    tier: null
+    partition:
+      services: ["*"]
+      entries: ["*"]
+      footholds: ["*"]
+      playbooks: ["*"]
+  val:
+    rungs: [1, 2, 3]
+    seed_range: [1, 1]
+    tier: null
+    partition:
+      services: ["*"]
+      entries: ["*"]
+      footholds: ["*"]
+      playbooks: ["*"]
+  heldout_standard:
+    rungs: [1, 2, 3]
+    seed_range: [2, 2]
+    tier: T1
+    partition:
+      services: ["*"]
+      entries: ["*"]
+      footholds: ["*"]
+      playbooks: ["*"]
+  heldout_hard:
+    rungs: [3, 4]
+    seed_range: [3, 3]
+    tier: T3
+    partition:
+      services: ["*"]
+      entries: ["*"]
+      footholds: ["PLACEHOLDER-unseen-foothold"]
+      playbooks: ["PLACEHOLDER-unseen-playbook"]

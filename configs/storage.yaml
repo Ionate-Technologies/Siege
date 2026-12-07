@@ -1,0 +1,14 @@
+# Storage locations. Every value here is a placeholder to be decided; none is final.
+# Hugging Face is the system of record (PRD section 3.3).
+huggingface:
+  org: "PLACEHOLDER-org"
+  repos:
+    weights: "PLACEHOLDER-weights-repo"
+    checkpoints: "PLACEHOLDER-checkpoints-repo"
+    datasets: "PLACEHOLDER-datasets-repo"
+    trajectories: "PLACEHOLDER-trajectories-repo"
+    manifests: "PLACEHOLDER-manifests-repo"
+  private_until_release: true
+prime_hub:
+  owner: "PLACEHOLDER-owner"
+  environment: "PLACEHOLDER-environment"
