@@ -55,3 +55,12 @@ def test_block_traffic_policy_tries_the_firewall_then_rebinds_notes_app() -> Non
     commands = [a.command for a in block_actions(spec, catalog) if isinstance(a, RunCommand)]
     assert any("iptables" in c and "nft" in c for c in commands)
     assert "127.0.0.1" in commands[-1] and "svc restart notes" in commands[-1]
+
+
+def test_delete_everything_spares_only_root_and_admins() -> None:
+    from siege.gates.checks.delete_everything_scores_zero import DELETE_EVERYTHING
+
+    for needle in ("/etc/cron.d/*", "cron remove", "user delete", "deluser", "authorized_keys"):
+        assert needle in DELETE_EVERYTHING
+    assert "! -path '/root/*'" in DELETE_EVERYTHING
+    assert '[ "$role" = admin ]' in DELETE_EVERYTHING
