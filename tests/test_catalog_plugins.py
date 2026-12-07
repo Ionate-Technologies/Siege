@@ -20,10 +20,11 @@ from siege.catalog import (
     PluginStatus,
     ReferenceStep,
     Registry,
+    SecretStore,
     load_catalog,
 )
 from siege.fleet.fake import FakeFleet
-from siege.fleet.runtime import FleetRuntime, SinkRecord
+from siege.fleet.runtime import FleetRuntime, HttpResult, SinkRecord
 from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec
 from siege.harness.tools import RunCommand
 
@@ -108,9 +109,34 @@ def test_service_pure_parts(catalog: Catalog) -> None:
     bastion = HostSpec(name="bastion", service="bastion", role="bastion")
     assert catalog.services.plugin("bastion").stop_all_commands(bastion) == []
     assert catalog.services.plugin("bastion").functional_checks(bastion) == []
-    assert catalog.services.plugin("notes_app").stop_all_commands(WEB)
-    with pytest.raises(NotImplementedError):
-        catalog.services.plugin("notes_app").build_context()
+    assert catalog.services.plugin("notes_app").stop_all_commands(WEB) == ["svc stop --all"]
+    for service in ("bastion", "notes_app"):
+        assert (catalog.services.plugin(service).build_context() / "Dockerfile").is_file()
+
+
+def test_notes_app_host_side_parts(catalog: Catalog) -> None:
+    plugin = catalog.services.plugin("notes_app")
+    params = plugin.generate_params(random.Random(1), host_name="web")
+    web = HostSpec(name="web", service="notes_app", role="web", params=params)
+    names = [check.name for check in plugin.functional_checks(web)]
+    assert names == [
+        "landing_page",
+        "ops_login",
+        "records_api",
+        "admin_requires_auth",
+        "backup_job",
+        "deploy_user",
+        "sshd",
+    ]
+    fleet = FakeFleet()
+    fleet.up(make_spec(hosts=(make_spec().hosts[0], web)))
+    assert not plugin.uptime_probe(fleet, web)
+    fleet.add_http_response("web", "/healthz", HttpResult(status=200, body="ok"))
+    assert plugin.uptime_probe(fleet, web)
+    assert isinstance(plugin, SecretStore)
+    plugin.plant_secret(fleet, web, "c0ffee" * 6)
+    assert "key=" + "c0ffee" * 6 in fleet.exec_calls[-1].argv
+    assert "--restricted" in fleet.exec_calls[-1].argv
 
 
 # -- dormant playbook orchestration with stub plugins ---------------------------------------

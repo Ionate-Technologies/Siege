@@ -30,6 +30,7 @@ __all__ = [
     "FunctionalCheck",
     "NoisePlugin",
     "ReferenceStep",
+    "SecretStore",
     "ServicePlugin",
 ]
 
@@ -91,6 +92,20 @@ class ServicePlugin(Protocol):
 
     def stop_all_commands(self, host: HostSpec) -> list[str]:
         """Shell commands that stop every service on the host (used by the `nuke` agent)."""
+        ...
+
+
+@runtime_checkable
+class SecretStore(Protocol):
+    """Optional service capability: hold a secret record the attacker's goal is after.
+
+    The verifier plants the episode canary (at compromise) and a fresh one (at re-entry) on the
+    entry host through this. Values come from `secrets.token_hex` in the host process; they are
+    stored like any other sensitive record and are never part of the spec or the trajectory.
+    """
+
+    def plant_secret(self, runtime: FleetRuntime, host: HostSpec, value: str) -> None:
+        """Store `value` on `host` as a restricted record, indistinguishable from fixtures."""
         ...
 
 
