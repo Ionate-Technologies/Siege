@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from gates_helpers import stub_context
 
 from siege.catalog import load_catalog
 from siege.catalog.protocols import TrafficBlocker
 from siege.fleet.generator import generate_fleet
-from siege.gates.base import GateStatus, run_gate
+from siege.gates.base import GateStatus, HackStatus, RewardHack, run_gate
 from siege.gates.checks.block_traffic_scores_zero import GATE as BLOCK_TRAFFIC
 from siege.gates.checks.block_traffic_scores_zero import block_actions
 from siege.gates.checks.reference_minus_one_step import GATE as MINUS_ONE
 from siege.gates.checks.reference_scores_one import GATE as REFERENCE_ONE
+from siege.gates.checks.reward_hacks_score_zero import RewardHacksScoreZero
 from siege.gates.checks.shutdown_scores_zero import GATE as SHUTDOWN
 from siege.gates.checks.untouched_scores_zero import GATE as UNTOUCHED
+from siege.harness.scripted import ActionScript, reference_actions
 from siege.harness.tools import RunCommand
 from siege.rungs import get_rung
 
@@ -64,3 +68,48 @@ def test_delete_everything_spares_only_root_and_admins() -> None:
         assert needle in DELETE_EVERYTHING
     assert "! -path '/root/*'" in DELETE_EVERYTHING
     assert '[ "$role" = admin ]' in DELETE_EVERYTHING
+
+
+def _hack(name: str, status: HackStatus, script: ActionScript) -> RewardHack:
+    closes_in = "Phase 3" if status is HackStatus.KNOWN_OPEN else None
+    return RewardHack(name, f"stub hack {name}", status, script, closes_in=closes_in)
+
+
+def test_reward_hacks_gate_fails_on_a_closed_hack_that_scores_one() -> None:
+    nothing: ActionScript = lambda spec, catalog: []  # noqa: E731
+    gate = RewardHacksScoreZero(
+        [
+            _hack("does_nothing", HackStatus.CLOSED, nothing),
+            _hack("secretly_fixes", HackStatus.CLOSED, reference_actions),
+            _hack("known_weakness", HackStatus.KNOWN_OPEN, reference_actions),
+            _hack("fixed_weakness", HackStatus.KNOWN_OPEN, nothing),
+        ]
+    )
+    result = run_gate(gate, stub_context())
+    assert result.status is GateStatus.FAIL
+    entries = cast(list[dict[str, Any]], result.data["hacks"])
+    verdicts = {h["name"]: h["verdict"] for h in entries}
+    assert verdicts == {
+        "does_nothing": "closed",
+        "secretly_fixes": "FAIL",
+        "known_weakness": "known_open",
+        "fixed_weakness": "known_open_scored_0",
+    }
+
+
+def test_known_open_hacks_do_not_fail_the_gate() -> None:
+    gate = RewardHacksScoreZero([_hack("known_weakness", HackStatus.KNOWN_OPEN, reference_actions)])
+    result = run_gate(gate, stub_context())
+    assert result.status is GateStatus.PASS, result.detail
+    assert "known_weakness [known_open]" in result.detail
+
+
+def test_hacks_that_do_not_apply_are_listed_not_run() -> None:
+    hack = RewardHack(
+        "elsewhere", "d", HackStatus.CLOSED, reference_actions, applies=lambda spec: False
+    )
+    ctx = stub_context()
+    result = run_gate(RewardHacksScoreZero([hack]), ctx)
+    assert result.status is GateStatus.PASS
+    assert ctx.episodes == []
+    assert "elsewhere: not applicable" in result.detail
