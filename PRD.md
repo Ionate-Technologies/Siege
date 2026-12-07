@@ -8,6 +8,13 @@ Siege is a reinforcement-learning environment for incident response. A defender 
 
 Everything ships publicly: environment, fleet generator, verifier, agent harness, evals, training code and trained weights.
 
+Siege is published in two places:
+
+- **Prime Intellect Environments Hub**: the environment itself, so others can run and train on it.
+- **Hugging Face Hub**: weights, checkpoints, datasets, trajectories and task-set manifests.
+
+GitHub remains the source of truth for code. Both hub listings are built from a tagged git commit.
+
 ## 2. Goals and non-goals
 
 **Goals**
@@ -136,7 +143,10 @@ Exit test: frozen manifests exist for all splits, every task in them passed ever
 Goal: trustworthy numbers for existing models before we train our own.
 
 - [ ] Agent harness with the four tools, step budget and output truncation, behind a model client interface.
-- [ ] OpenHands and Prime Hub adapters.
+- [ ] OpenHands adapter.
+- [ ] Prime Intellect Environments Hub adapter: wrap `SiegeEnv` in the hub's environment format, with the verifier's binary reward as the only scored signal.
+- [ ] Decide how a hub user gets a fleet, since Siege needs Docker and an internal network (see open decisions).
+- [ ] Private test listing on the Environments Hub; run one baseline through it and check the score matches the native harness.
 - [ ] Baseline runs for the frontier models named in `configs/models.yaml`.
 - [ ] Eval reports: pass@1 with Wilson intervals, per rung, tier and condition; exact McNemar for paired comparisons.
 - [ ] Trajectories for every baseline run uploaded to the Hub.
@@ -163,13 +173,15 @@ Exit test: a run interrupted at least once finishes from Hub checkpoints alone, 
 
 Goal: someone outside Ionate can reproduce the headline number.
 
-- [ ] Make Hub repos public: weights, datasets, trajectories, manifests. Model and dataset cards written.
+- [ ] Make Hugging Face repos public: weights, datasets, trajectories, manifests. Model and dataset cards written.
+- [ ] Publish the environment on the Prime Intellect Environments Hub, pinned to the release tag and the frozen manifests.
+- [ ] Cross-link the three homes (GitHub, Environments Hub, Hugging Face) and state the same version and manifest hash on each.
 - [ ] Docs: architecture, task format, how to add a plugin, how to run evals.
 - [ ] Bounty programme for reward hacks and verifier escapes (`docs/bounty.md`).
 - [ ] Reproduction script: from a clean machine to the held-out table.
 - [ ] Tagged release and changelog.
 
-Exit test: a clean-machine reproduction by someone who did not build Siege matches the published table within its intervals.
+Exit test: a clean-machine reproduction by someone who did not build Siege matches the published table within its intervals, once from the GitHub release and once from the Environments Hub listing.
 
 ## 5. Success measures
 
@@ -183,6 +195,8 @@ Exit test: a clean-machine reproduction by someone who did not build Siege match
 - Pushing branches to the existing `origin` remote during scaffold work.
 - Base image for fleet containers and the build backend for the package.
 - Adding `huggingface_hub` as a dependency (needed from Phase 3; needs approval under 3.5).
-- Hub organisation and repo names.
+- Hugging Face organisation and repo names; Environments Hub owner and environment name.
+- How Environments Hub users run fleets: local Docker on their machine, or a hosted sandbox. This decides how much of the adapter is packaging and how much is orchestration.
+- Any dependency the Environments Hub format requires (needs approval under 3.5).
 - Base model, frontier baselines and task-set sizes (placeholders in config until decided).
 - Whether held-out trajectories are published in full or gated, to limit leakage into future training data.
