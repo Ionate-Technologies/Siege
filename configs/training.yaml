@@ -1,0 +1,19 @@
+# Training settings. Every value here is a placeholder to be decided; none is final.
+# The checkpointing section implements PRD section 3.4 as knobs.
+sft_warmup:
+  epochs: 0
+  learning_rate: 0.0
+  batch_size: 0
+expert_iteration:
+  rounds: 0
+  learning_rate: 0.0
+  batch_size: 0
+  rollouts_per_round: 0
+  shard_size: 0
+checkpointing:
+  every_steps: 0
+  every_minutes: 0
+  keep_last: 0
+  milestones: []
+  resume: true
+  upload: true
