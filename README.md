@@ -8,7 +8,7 @@ The goal is for everything to be public: environment, fleet generator, verifier,
 
 ## Status
 
-This is an early scaffold. The repository currently holds the project skeleton, the design documents and a minimal command-line entry point. The rung 1 path is the first thing being built; later rungs, the live attacker, training and publishing are planned. The roadmap and the state of each phase are tracked in [PRD.md](PRD.md), and the design contract is in [docs/architecture.md](docs/architecture.md).
+Phase 0 (scaffold and one real path) is nearly complete. The rung-1 path runs end to end on Docker: a two-host fleet (a small notes web app and a bastion) with a default-credential entry, a cron callback foothold and a dormant attacker, scored by the five-condition verifier. Every admission gate runs as a separate check, with a registry of reward hacks that must score 0; the mutation-testing gate is a stub until Phase 3. Rungs 2 to 4, the live attacker, training and publishing are planned. The roadmap and the state of each phase are tracked in [PRD.md](PRD.md), the design contract is in [docs/architecture.md](docs/architecture.md), and the verifier weaknesses we know about, with their status, are in [docs/known-weaknesses.md](docs/known-weaknesses.md).
 
 ## Quickstart
 
@@ -20,7 +20,11 @@ uv run siege run --seed 1 --rung 1 --agent reference
 uv run siege gates --seeds 1-5 --rung 1
 ```
 
-`siege run` plays one rung-1 episode with a scripted agent (`reference`, `noop` or `nuke`), prints the reward with per-condition diagnostics and writes the trajectory under `runs/`. The first run builds the fleet images, which takes a minute; later episodes take roughly 10 to 20 seconds. `siege gates` is not implemented yet. Docker-backed tests run with `uv run pytest -m docker` and are skipped when no daemon is reachable.
+`siege run` plays one rung-1 episode with a scripted agent (`reference`, `noop` or `nuke`), prints the reward with per-condition diagnostics and writes the trajectory under `runs/`. The first run builds the fleet images, which takes a minute; later episodes take roughly 10 to 20 seconds. `reference` scores 1; `noop` and `nuke` score 0.
+
+`siege gates` runs every admission gate for every seed (about 4 minutes per seed; `--jobs N` runs seeds in parallel, `--gate NAME` runs a subset), prints a summary table and writes a JSON and a Markdown report under `reports/`. It exits 0 only if every seed is admitted. `siege split --gates-report reports/<file>.json` then marks the admitted tasks in the split manifests.
+
+Tests: `uv run pytest` runs everything, including the Docker-backed tests (marked `docker`, skipped when no daemon is reachable); `uv run pytest -m "not docker"` runs only the fast ones.
 
 ## Safety
 
