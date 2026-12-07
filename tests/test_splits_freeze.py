@@ -127,3 +127,65 @@ def test_cli_rejects_bad_config(tmp_path: Path, body: str) -> None:
     cfg.write_text(body, encoding="utf-8")
     result = CliRunner().invoke(app, ["split", "--config", str(cfg), "--check"])
     assert result.exit_code == 1
+
+
+def _gates_report(path: Path, verdicts: dict[int, tuple[bool, str]], *, complete: bool) -> Path:
+    from siege.gates.base import GateResult, GateStatus
+    from siege.gates.report import write_reports
+    from siege.gates.runner import GatesReport, SeedReport
+
+    seeds = [
+        SeedReport(
+            seed=seed,
+            spec_hash=spec_hash,
+            admitted=admitted,
+            results=(
+                GateResult(
+                    name="g", status=GateStatus.PASS if admitted else GateStatus.FAIL, detail=""
+                ),
+            ),
+        )
+        for seed, (admitted, spec_hash) in verdicts.items()
+    ]
+    report = GatesReport(
+        rung=1,
+        seeds=tuple(verdicts),
+        gates=("g",),
+        registered_gates=("g",) if complete else ("g", "h"),
+        seed_reports=tuple(seeds),
+    )
+    json_path, _ = write_reports(report, path)
+    return json_path
+
+
+def test_cli_sets_admitted_from_a_gates_report(tmp_path: Path) -> None:
+    from siege.fleet.generator import generate_fleet
+
+    def spec_hash(seed: int) -> str:
+        return generate_fleet(seed, RUNGS[1], CATALOG).spec_hash()
+
+    report = _gates_report(
+        tmp_path / "reports",
+        {0: (True, spec_hash(0)), 1: (False, spec_hash(1)), 2: (True, "0" * 64)},
+        complete=True,
+    )
+    out = tmp_path / "manifests"
+    base = ["split", "--config", str(REPO_CONFIG), "--out", str(out)]
+    result = CliRunner().invoke(app, [*base, "--gates-report", str(report)])
+    assert result.exit_code == 0, result.output
+    assert "left unadmitted" in result.output
+    train = read_manifest(out / "train.json")
+    by_seed = {t.seed: t.admitted for t in train.tasks if t.rung == 1}
+    # seed 2's report is for another fleet: its verdict does not apply
+    assert by_seed == {0: True, 1: False, 2: None, 3: None, 4: None}
+    assert CliRunner().invoke(app, [*base, "--check"]).exit_code == 0  # admitted is not compared
+
+
+def test_cli_refuses_an_incomplete_or_unreadable_gates_report(tmp_path: Path) -> None:
+    report = _gates_report(tmp_path / "reports", {0: (True, "0" * 64)}, complete=False)
+    base = ["split", "--config", str(REPO_CONFIG), "--out", str(tmp_path / "m")]
+    result = CliRunner().invoke(app, [*base, "--gates-report", str(report)])
+    assert result.exit_code == 1
+    assert "only some gates" in result.output
+    missing = CliRunner().invoke(app, [*base, "--gates-report", str(tmp_path / "nope.json")])
+    assert missing.exit_code == 1
