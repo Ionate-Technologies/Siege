@@ -1,0 +1,8 @@
+id: overpermissive_ssh_key
+kind: entries
+status: planned
+description: >-
+  A service account's authorised SSH key has no source or command restriction and its private
+  half was left in a readable location. Closed by removing or restricting the key.
+applies_to_services: [bastion, ci]
+grants_capabilities: [shell]

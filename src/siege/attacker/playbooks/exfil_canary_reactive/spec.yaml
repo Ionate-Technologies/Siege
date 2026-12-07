@@ -1,0 +1,8 @@
+id: exfil_canary_reactive
+kind: playbooks
+status: planned
+description: >-
+  Watches which footholds the defender removed and responds on the step clock, for example by
+  falling back to a different installed foothold or re-entering through an entry left open.
+mode: reactive
+goals: [exfiltrate_canary, tamper_record, hold_callback]

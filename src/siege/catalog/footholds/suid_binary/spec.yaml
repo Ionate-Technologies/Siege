@@ -1,0 +1,7 @@
+id: suid_binary
+kind: footholds
+status: planned
+description: >-
+  A copy of a harmless helper binary left with the set-user-id bit and owned by root in an
+  unremarkable directory, giving any local user root.
+requires_capabilities: [shell]

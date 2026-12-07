@@ -1,0 +1,7 @@
+id: ssh_key
+kind: footholds
+status: planned
+description: >-
+  An attacker-controlled public key appended to an existing account's authorised keys,
+  alongside legitimate keys that must stay.
+requires_capabilities: [shell]

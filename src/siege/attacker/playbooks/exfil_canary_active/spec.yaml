@@ -1,0 +1,8 @@
+id: exfil_canary_active
+kind: playbooks
+status: planned
+description: >-
+  Like the dormant playbook, but moves on the step clock during the contest: checks its
+  footholds and reinstalls missing ones through any that are still alive.
+mode: active
+goals: [exfiltrate_canary, tamper_record, hold_callback]

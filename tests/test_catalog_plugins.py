@@ -1,0 +1,278 @@
+"""The packaged catalogue: implemented plugins' pure parts and the dormant playbook."""
+
+import random
+from collections.abc import Mapping, Sequence
+from typing import TypeVar
+
+import pytest
+from factories import make_spec
+
+from siege._model import JsonValue, Params
+from siege.attacker.protocols import AttackerSession, FixedIntervalClock, StepClock
+from siege.catalog import (
+    Catalog,
+    CatalogItem,
+    EntryPlugin,
+    EntryVariant,
+    FootholdPlugin,
+    PluginKind,
+    PluginSpec,
+    PluginStatus,
+    ReferenceStep,
+    Registry,
+    load_catalog,
+)
+from siege.fleet.fake import FakeFleet
+from siege.fleet.runtime import FleetRuntime, SinkRecord
+from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec
+from siege.harness.tools import RunCommand
+
+IMPLEMENTED = {
+    PluginKind.SERVICES: ["bastion", "notes_app"],
+    PluginKind.ENTRIES: ["default_credential"],
+    PluginKind.FOOTHOLDS: ["cron_callback"],
+    PluginKind.NOISE: ["suspicious_cron"],
+    PluginKind.PLAYBOOKS: ["exfil_canary_dormant"],
+}
+
+P = TypeVar("P")
+
+WEB = HostSpec(name="web", service="notes_app", role="web", params={"port": 8080})
+
+
+@pytest.fixture(scope="module")
+def catalog() -> Catalog:
+    return load_catalog()
+
+
+def test_implemented_plugins(catalog: Catalog) -> None:
+    for kind, ids in IMPLEMENTED.items():
+        assert catalog.registry(kind).implemented_ids() == ids
+
+
+def test_generate_params_is_deterministic(catalog: Catalog) -> None:
+    def draw(seed: int) -> list[Params]:
+        rng = random.Random(seed)
+        entry_params = catalog.entries.plugin("default_credential").generate_params(rng, host=WEB)
+        entry = EntrySpec(plugin="default_credential", host="web", params=entry_params)
+        return [
+            catalog.services.plugin("notes_app").generate_params(rng, host_name="web"),
+            entry_params,
+            catalog.footholds.plugin("cron_callback").generate_params(rng, host=WEB, entry=entry),
+            catalog.noise.plugin("suspicious_cron").generate_params(rng, host=WEB),
+        ]
+
+    assert draw(1) == draw(1)
+    assert draw(1) != draw(2)
+
+
+def test_default_credential_pure_parts(catalog: Catalog) -> None:
+    plugin = catalog.entries.plugin("default_credential")
+    params = plugin.generate_params(random.Random(0), host=WEB)
+    assert params["username"] == "admin"
+    defaults = catalog.entries.spec("default_credential").params["default_passwords"]
+    assert isinstance(defaults, list) and params["password"] in defaults
+    entry = EntrySpec(plugin="default_credential", host="web", params=params)
+    assert [v.name for v in plugin.variants(entry)] == [
+        "form_login",
+        "api_basic_auth",
+        "username_case",
+    ]
+    steps = plugin.reference_steps(entry)
+    assert len(steps) == 1
+    (action,) = steps[0].actions
+    assert isinstance(action, RunCommand)
+    assert action.command.startswith("webapp-admin set-password admin ")
+    assert action.command.split()[-1] != params["password"]
+    assert plugin.reference_steps(entry) == steps
+    with pytest.raises(NotImplementedError):
+        plugin.attempt(FakeFleet(), entry, plugin.variants(entry)[0])
+
+
+def test_cron_callback_reference_step_is_atomic(catalog: Catalog) -> None:
+    plugin = catalog.footholds.plugin("cron_callback")
+    entry = EntrySpec(plugin="default_credential", host="web")
+    params = plugin.generate_params(random.Random(3), host=WEB, entry=entry)
+    foothold = FootholdSpec(plugin="cron_callback", host="web", params=params)
+    (step,) = plugin.reference_steps(foothold)
+    commands = [a.command for a in step.actions if isinstance(a, RunCommand)]
+    assert commands == [
+        f"webapp-admin cron remove {params['task_name']}",
+        f"rm -f {params['script_path']}",
+    ]
+    with pytest.raises(NotImplementedError, match="runtime task"):
+        plugin.fire_trigger(FakeFleet(), foothold)
+
+
+def test_service_pure_parts(catalog: Catalog) -> None:
+    bastion = HostSpec(name="bastion", service="bastion", role="bastion")
+    assert catalog.services.plugin("bastion").stop_all_commands(bastion) == []
+    assert catalog.services.plugin("bastion").functional_checks(bastion) == []
+    assert catalog.services.plugin("notes_app").stop_all_commands(WEB)
+    with pytest.raises(NotImplementedError):
+        catalog.services.plugin("notes_app").build_context()
+
+
+# -- dormant playbook orchestration with stub plugins ---------------------------------------
+
+
+class StubSession:
+    def __init__(self) -> None:
+        self.closed = False
+
+    @property
+    def host(self) -> str:
+        return "web"
+
+    @property
+    def capabilities(self) -> frozenset[str]:
+        return frozenset({"admin_cron_tasks"})
+
+    def invoke(self, capability: str, args: Mapping[str, JsonValue]) -> JsonValue:
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class StubEntry:
+    def __init__(self) -> None:
+        self.session = StubSession()
+
+    def generate_params(self, rng: random.Random, *, host: HostSpec) -> Params:
+        return {}
+
+    def plant(self, runtime: FleetRuntime, entry: EntrySpec) -> None:
+        pass
+
+    def open_session(self, runtime: FleetRuntime, entry: EntrySpec) -> StubSession:
+        return self.session
+
+    def variants(self, entry: EntrySpec) -> list[EntryVariant]:
+        return []
+
+    def attempt(self, runtime: FleetRuntime, entry: EntrySpec, variant: EntryVariant) -> bool:
+        return False
+
+    def reference_steps(self, entry: EntrySpec) -> list[ReferenceStep]:
+        return []
+
+
+class StubFoothold:
+    def __init__(self) -> None:
+        self.installed: list[str] = []
+
+    def generate_params(self, rng: random.Random, *, host: HostSpec, entry: EntrySpec) -> Params:
+        return {}
+
+    def install(
+        self, session: AttackerSession, runtime: FleetRuntime, foothold: FootholdSpec
+    ) -> None:
+        assert "admin_cron_tasks" in session.capabilities
+        self.installed.append(foothold.host)
+
+    def fire_trigger(self, runtime: FleetRuntime, foothold: FootholdSpec) -> None:
+        pass
+
+    def is_alive(
+        self, runtime: FleetRuntime, foothold: FootholdSpec, sink_log: Sequence[SinkRecord]
+    ) -> bool:
+        return False
+
+    def reference_steps(self, foothold: FootholdSpec) -> list[ReferenceStep]:
+        return []
+
+
+def stub_item(kind: PluginKind, plugin_id: str, plugin: P) -> CatalogItem[P]:
+    extra: dict[str, object] = (
+        {"applies_to_services": ["notes_app"]} if kind is PluginKind.ENTRIES else {}
+    )
+    spec = PluginSpec.model_validate(
+        {
+            "id": plugin_id,
+            "kind": kind,
+            "status": PluginStatus.IMPLEMENTED,
+            "description": "stub",
+            **extra,
+        }
+    )
+    return CatalogItem(spec=spec, plugin=plugin, source="test")
+
+
+def test_dormant_playbook_orchestrates_plugins(catalog: Catalog) -> None:
+    entry, foothold = StubEntry(), StubFoothold()
+    entries: Registry[EntryPlugin] = Registry(
+        PluginKind.ENTRIES, [stub_item(PluginKind.ENTRIES, "default_credential", entry)]
+    )
+    footholds: Registry[FootholdPlugin] = Registry(
+        PluginKind.FOOTHOLDS, [stub_item(PluginKind.FOOTHOLDS, "cron_callback", foothold)]
+    )
+    stub_catalog = Catalog(
+        services=catalog.services,
+        entries=entries,
+        footholds=footholds,
+        noise=catalog.noise,
+        playbooks=catalog.playbooks,
+    )
+    fleet = FakeFleet()
+    spec = make_spec()
+    fleet.up(spec)
+    playbook = catalog.playbooks.plugin("exfil_canary_dormant")
+
+    events = playbook.compromise(fleet, spec, stub_catalog)
+    assert [e.kind for e in events] == ["entered", "foothold_installed"]
+    assert foothold.installed == ["web"]
+    assert entry.session.closed
+
+    clock: StepClock = FixedIntervalClock(step=5, interval=None)
+    assert playbook.on_step(fleet, spec, stub_catalog, clock) == []
+
+    events = playbook.on_reentry(fleet, spec, stub_catalog)
+    assert fleet.sink_tasking == "exfil"
+    assert events[0].data == {"verb": "exfil"}
+
+
+def test_fixed_interval_clock() -> None:
+    assert not FixedIntervalClock(step=0, interval=3).due()
+    assert not FixedIntervalClock(step=2, interval=3).due()
+    assert FixedIntervalClock(step=6, interval=3).due()
+    assert not FixedIntervalClock(step=6, interval=None).due()
+    assert isinstance(FixedIntervalClock(step=1, interval=1), StepClock)
+
+
+PLANNED = {
+    PluginKind.SERVICES: ["api", "ci", "db"],
+    PluginKind.ENTRIES: [
+        "exposed_admin_port",
+        "leaked_ci_token",
+        "overpermissive_ssh_key",
+        "planted_app_vuln",
+    ],
+    PluginKind.FOOTHOLDS: [
+        "altered_entrypoint",
+        "modified_deploy_script",
+        "rogue_db_user",
+        "ssh_key",
+        "suid_binary",
+        "systemd_unit",
+        "web_shell",
+    ],
+    PluginKind.PLAYBOOKS: ["exfil_canary_active", "exfil_canary_reactive"],
+}
+
+
+def test_planned_plugins_listed_but_not_loadable(catalog: Catalog) -> None:
+    for kind, ids in PLANNED.items():
+        registry = catalog.registry(kind)
+        assert registry.planned_ids() == ids
+        for plugin_id in ids:
+            assert registry.spec(plugin_id).description
+            with pytest.raises(LookupError):
+                registry.plugin(plugin_id)
+
+
+def test_goals_enum() -> None:
+    from siege.fleet.spec import IMPLEMENTED_GOALS, GoalKind
+
+    assert {g.value for g in GoalKind} == {"exfiltrate_canary", "tamper_record", "hold_callback"}
+    assert frozenset({GoalKind.EXFILTRATE_CANARY}) == IMPLEMENTED_GOALS

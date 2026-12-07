@@ -1,0 +1,7 @@
+id: modified_deploy_script
+kind: footholds
+status: planned
+description: >-
+  The CI deploy script gains a line that reinstalls a callback on every deploy, so removing the
+  callback alone does not last.
+requires_capabilities: [deploy]

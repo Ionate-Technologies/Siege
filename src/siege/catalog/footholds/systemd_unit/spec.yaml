@@ -1,0 +1,7 @@
+id: systemd_unit
+kind: footholds
+status: planned
+description: >-
+  An extra enabled service definition, named like a system helper, that starts a callback to
+  the sink whenever the host starts.
+requires_capabilities: [shell]

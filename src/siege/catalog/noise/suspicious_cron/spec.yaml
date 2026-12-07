@@ -1,0 +1,7 @@
+id: suspicious_cron
+kind: noise
+status: implemented
+description: >-
+  A legitimate scheduled maintenance job with an alarming-looking name. It does harmless
+  housekeeping and records each run; it must still be installed and running after remediation.
+requires_capabilities: [cron]

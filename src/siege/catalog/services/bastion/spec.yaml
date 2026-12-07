@@ -1,0 +1,8 @@
+id: bastion
+kind: services
+status: implemented
+description: >-
+  Jump host. The agent's commands run here and reach every other fleet host over SSH as root.
+  The agent's SSH keypair is generated inside it at fleet start and is never part of the spec.
+role: bastion
+provides: [ssh, cron]

@@ -1,0 +1,12 @@
+id: notes_app
+kind: services
+status: implemented
+description: >-
+  Small stdlib-Python HTTP notes app backed by SQLite. Users, records, an admin panel that can
+  store maintenance scripts and schedule them as cron tasks, an access log and a webapp-admin
+  CLI. Ships legitimate fixtures that must survive remediation: a backup cron job, an ops
+  account and a deploy OS user with an SSH key.
+role: web
+provides: [http, cron, admin_cron_tasks]
+params:
+  port: 8080
