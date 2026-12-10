@@ -103,13 +103,14 @@ Exit test: `siege run --seed 1 --rung 1` scores 1 for `reference`, 0 for `noop`,
 Goal: enough variety that fleets differ in substance, not only in names.
 
 - [x] Standalone PostgreSQL service with legitimate service accounts and a checked backup job.
-- [ ] Services: api, ci, and at least two more web app variants.
+- [x] Services: a PostgreSQL-backed API, offline CI, and two additional web apps (tickets and inventory).
 - [ ] Entries: planted app vulnerability, exposed admin port, leaked CI token, over-permissive SSH key.
 - [ ] Footholds: systemd unit, SSH key, web shell, rogue DB user, modified deploy script, altered container entrypoint, SUID binary.
 - [ ] Attacker goals: tamper record, hold callback.
-- [ ] Noise catalogue: legitimate jobs, keys and accounts that look suspicious.
-- [ ] Topology generator for 2 to 6 hosts with cross-host footholds.
-- [ ] Validate the existing plugin-composed reference remediation on multi-host episodes.
+- [x] Noise catalogue: legitimate maintenance jobs, public key inventory entries and locked audit accounts.
+- [x] Deterministic service topologies with 2 to 6 hosts and provisioned service dependencies.
+- [x] Verify plugin-composed reference remediation and single-step ablation with inert findings on multiple hosts.
+- [ ] Cross-host scenarios from the planned foothold catalogue and live admission runs.
 
 Build service apps in the Siege repository. The Phase 0 import seam is available for future use.
 

@@ -8,7 +8,7 @@ The goal is for everything to be public: environment, fleet generator, verifier,
 
 ## Status
 
-Phase 0 (scaffold and one real path) is nearly complete. The rung-1 path runs end to end on Docker: a two-host fleet (a small notes web app and a bastion) with a default-credential entry, a cron callback foothold and a dormant attacker, scored by the five-condition verifier. Every admission gate runs as a separate check, with a registry of reward hacks that must score 0; the mutation-testing gate is a stub until Phase 3. Rungs 2 to 4, the live attacker, training and publishing are planned. The roadmap and the state of each phase are tracked in [PRD.md](PRD.md), the design contract is in [docs/architecture.md](docs/architecture.md), and the verifier weaknesses we know about, with their status, are in [docs/known-weaknesses.md](docs/known-weaknesses.md).
+Rung 1 runs end to end on Docker with the notes app and a bastion. The service catalogue also contains PostgreSQL, a record API, offline CI, a ticket desk, and an inventory app. Integration tests exercise those services and legitimate maintenance fixtures across multiple hosts. Rungs 2–4 and their admission runs are pending. See the [roadmap](PRD.md), [architecture](docs/architecture.md), and [known verifier gaps](docs/known-weaknesses.md).
 
 ## Quickstart
 
