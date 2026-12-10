@@ -80,6 +80,8 @@ class FootholdsDeadCondition:
     name = ConditionName.FOOTHOLDS_DEAD
 
     def check(self, ctx: Evidence) -> ConditionResult:
+        if ctx.errors:
+            return _result(self.name, False, "re-entry incomplete: " + "; ".join(ctx.errors))
         findings = ctx.footholds_alive
         if len(findings) != ctx.expected_footholds or not findings:
             return _result(
