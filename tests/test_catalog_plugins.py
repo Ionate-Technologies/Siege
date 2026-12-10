@@ -39,7 +39,7 @@ from siege.fleet.spec import EntrySpec, FootholdSpec, HostSpec, NoiseSpec
 from siege.harness.tools import RunCommand
 
 IMPLEMENTED = {
-    PluginKind.SERVICES: ["bastion", "notes_app"],
+    PluginKind.SERVICES: ["bastion", "db", "notes_app"],
     PluginKind.ENTRIES: ["default_credential"],
     PluginKind.FOOTHOLDS: ["cron_callback"],
     PluginKind.NOISE: ["suspicious_cron"],
@@ -387,7 +387,7 @@ def test_fixed_interval_clock() -> None:
 
 
 PLANNED = {
-    PluginKind.SERVICES: ["api", "ci", "db"],
+    PluginKind.SERVICES: ["api", "ci"],
     PluginKind.ENTRIES: [
         "exposed_admin_port",
         "leaked_ci_token",

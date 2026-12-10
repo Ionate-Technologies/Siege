@@ -15,7 +15,7 @@ from siege.fleet.generator import (
     load_brief_templates,
 )
 from siege.fleet.spec import AttackerMode, GoalKind
-from siege.rungs import BriefPolicy, get_rung
+from siege.rungs import BriefPolicy, CountRange, get_rung
 
 SEEDS = range(1, 41)
 
@@ -81,6 +81,16 @@ def test_rung_1_shape(catalog: Catalog) -> None:
         assert spec.uptime_threshold == 0.95
 
 
+def test_generator_can_place_a_database_on_a_third_host(catalog: Catalog) -> None:
+    settings = get_rung(1).model_copy(update={"hosts": CountRange(min=3, max=3)})
+
+    spec = generate_fleet(1, settings, catalog)
+
+    assert spec.host("db").service == "db"
+    assert {host.name for host in spec.hosts} == {"bastion", "db", "web"}
+    assert spec.canonical_json() == generate_fleet(1, settings, load_catalog()).canonical_json()
+
+
 def test_brief_names_host_but_nothing_else(catalog: Catalog) -> None:
     forbidden_words = re.compile(r"cron|foothold|callback|backdoor|script|password", re.I)
     for seed in SEEDS:
@@ -127,7 +137,8 @@ def test_higher_rungs_need_a_bigger_catalogue(catalog: Catalog, rung_id: int) ->
         generate_fleet(1, get_rung(rung_id), catalog)
     message = str(info.value)
     assert f"rung {rung_id}" in message
-    assert "hosts" in message and "footholds" in message
+    assert "footholds" in message
+    assert ("hosts" in message) == (rung_id > 2)
     if rung_id >= 3:
         assert "playbook" in message
 

@@ -1,0 +1,2 @@
+# Nightly in crontab syntax. Siege simulates the minute field, so tick 0 runs this job.
+0 2 * * * siege_backup /usr/local/bin/siege-db-backup
