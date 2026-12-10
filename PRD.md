@@ -110,12 +110,25 @@ Goal: enough variety that fleets differ in substance, not only in names.
 - [x] Noise catalogue: legitimate maintenance jobs, public key inventory entries and locked audit accounts.
 - [x] Deterministic service topologies with 2 to 6 hosts and provisioned service dependencies.
 - [x] Verify plugin-composed reference remediation and single-step ablation with inert findings on multiple hosts.
-- [ ] Cross-host scenarios from the planned foothold catalogue and live admission runs.
+- [x] Verify that generated 2–6 host fleets have no outbound route.
+- [ ] Cross-host scenarios from the planned foothold catalogue.
+- [ ] Pass the full admission suite for every plugin across a seed range on rungs 1 to 3, with at least 90% of generated seeds admitted on each rung.
 
 Build service apps in the Siege repository. The Phase 0 import seam is available for future use.
 
-Exit test: every plugin passes all admission gates on rungs 1 to 3 over a seed range; at least 90% of generated seeds are admitted on each rung.
 Rung 3 admission depends on the active playbook scheduled in Phase 2.
+
+Docker tests cover PostgreSQL backup and restore, the API, CI, the web apps, and a six-host service
+graph with legitimate fixtures. [Database](tests/test_db_service.py), [API](tests/test_api_service.py),
+[CI](tests/test_ci_service.py), [web apps](tests/test_web_variants.py),
+[six-host integration](tests/test_phase1_topology.py).
+
+In-memory tests verify multi-host reference remediation with inert findings. Omitting any one
+required step yields reward 0. [Verifier tests](tests/test_verifier_reentry.py).
+
+The no-outbound gate passed on seeds 1–6 with 2, 3, 4, 5, 6 and 6 hosts respectively, covering all
+seven implemented services. The runs used rung 1 settings with the host count overridden and
+started no episodes. [No-outbound gate](src/siege/gates/checks/no_outbound_route.py).
 
 ### Phase 2 — Live attacker and rung 4
 
