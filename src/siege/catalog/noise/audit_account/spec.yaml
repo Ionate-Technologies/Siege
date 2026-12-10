@@ -1,0 +1,6 @@
+id: audit_account
+kind: noise
+status: implemented
+description: >-
+  A legitimate locked identity that owns local audit artifacts and needs no interactive login.
+requires_capabilities: [local_accounts]

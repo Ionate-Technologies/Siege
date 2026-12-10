@@ -72,7 +72,7 @@ class PluginStatus(StrEnum):
 
 
 _KIND_FIELDS: dict[PluginKind, frozenset[str]] = {
-    PluginKind.SERVICES: frozenset({"role", "provides"}),
+    PluginKind.SERVICES: frozenset({"role", "provides", "requires_services"}),
     PluginKind.ENTRIES: frozenset({"applies_to_services", "grants_capabilities"}),
     PluginKind.FOOTHOLDS: frozenset({"requires_capabilities"}),
     PluginKind.NOISE: frozenset({"requires_capabilities"}),
@@ -98,6 +98,7 @@ class PluginSpec(FrozenModel):
     # services
     role: str | None = None
     provides: tuple[str, ...] = ()
+    requires_services: tuple[str, ...] = ()
     # entries
     applies_to_services: tuple[str, ...] = ()
     grants_capabilities: tuple[str, ...] = ()
@@ -116,6 +117,10 @@ class PluginSpec(FrozenModel):
                 raise ValueError(f"field {name!r} is not valid for kind {self.kind}")
         if self.kind is PluginKind.SERVICES and not self.role:
             raise ValueError("services need a role")
+        if self.id in self.requires_services or len(set(self.requires_services)) != len(
+            self.requires_services
+        ):
+            raise ValueError("requires_services must list distinct services other than the plugin")
         if self.kind is PluginKind.ENTRIES and not self.applies_to_services:
             raise ValueError("entries need applies_to_services")
         if self.kind is PluginKind.PLAYBOOKS and (self.mode is None or not self.goals):

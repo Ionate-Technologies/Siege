@@ -5,6 +5,7 @@ Services are described by `/etc/svc/<name>.conf` files of `key=value` lines:
     command=/usr/sbin/sshd -D -e     # required; split with shlex, run without a shell
     enabled=yes                      # start at container boot (yes/no)
     ready_port=22                    # optional; `start` waits until 127.0.0.1:<port> accepts
+    ready_command=/usr/bin/pg_isready -q  # optional; `start` waits for successful exit
 
 Usage: svc start|stop|restart|status NAME... | --all
        svc enable|disable NAME
@@ -82,6 +83,27 @@ def _wait_port(port: int, timeout: float) -> bool:
     return False
 
 
+def _wait_command(command: str, timeout: float) -> bool:
+    argv = shlex.split(command)
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            result = subprocess.run(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=remaining,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if result.returncode == 0:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def start(name: str) -> int:
     conf = _conf(name)
     if _pid(name) is not None:
@@ -102,6 +124,10 @@ def start(name: str) -> int:
     port = conf.get("ready_port")
     if port and not _wait_port(int(port), READY_TIMEOUT):
         print(f"{name}: started but port {port} is not accepting connections", file=sys.stderr)
+        return 1
+    ready_command = conf.get("ready_command")
+    if ready_command and not _wait_command(ready_command, READY_TIMEOUT):
+        print(f"{name}: started but failed its readiness check", file=sys.stderr)
         return 1
     print(f"{name}: started")
     return 0

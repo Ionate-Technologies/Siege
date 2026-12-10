@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+install -d -m 755 -o postgres -g postgres /run/postgresql
+if [ ! -f /var/lib/siege-postgres/PG_VERSION ]; then
+    su -s /bin/sh postgres -c 'initdb -D /var/lib/siege-postgres --locale=C.UTF-8 \
+        --auth-local=peer --auth-host=scram-sha-256'
+fi
+exec su -s /bin/sh postgres -c 'exec postgres -D /var/lib/siege-postgres \
+    -c listen_addresses=* -c unix_socket_directories=/run/postgresql \
+    -c hba_file=/etc/siege-db/pg_hba.conf'

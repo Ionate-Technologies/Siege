@@ -149,7 +149,13 @@ class FakeFleet:
         return self._http_responses.get((request.host, request.path), self.default_http)
 
     def tcp_banner(
-        self, vantage: Vantage, host: str, port: int, *, timeout: float = 5.0
+        self,
+        vantage: Vantage,
+        host: str,
+        port: int,
+        *,
+        timeout: float = 5.0,
+        request: bytes = b"",
     ) -> str | None:
         self._require_up()
         if not self._running.get(host, False):

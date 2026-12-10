@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+umask 077
+
+output=/var/backups/siege-db/siege.sql
+tmp=$(mktemp "${output}.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+{
+    printf '%s %s\n' '-- Siege backup id:' "$(cat /proc/sys/kernel/random/uuid)"
+    pg_dump --no-password --host=/run/postgresql --username=siege_backup \
+        --no-owner --no-privileges --table=public.records siege
+} > "$tmp"
+mv -f "$tmp" "$output"

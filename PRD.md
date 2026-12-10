@@ -102,16 +102,33 @@ Exit test: `siege run --seed 1 --rung 1` scores 1 for `reference`, 0 for `noop`,
 
 Goal: enough variety that fleets differ in substance, not only in names.
 
-- [ ] Services: api, db, ci, plus at least two more web app variants.
+- [x] Standalone PostgreSQL service with legitimate service accounts and a checked backup job.
+- [x] Services: a PostgreSQL-backed API, offline CI, and two additional web apps (tickets and inventory).
 - [ ] Entries: planted app vulnerability, exposed admin port, leaked CI token, over-permissive SSH key.
 - [ ] Footholds: systemd unit, SSH key, web shell, rogue DB user, modified deploy script, altered container entrypoint, SUID binary.
 - [ ] Attacker goals: tamper record, hold callback.
-- [ ] Noise catalogue: legitimate jobs, keys and accounts that look suspicious.
-- [ ] Topology generator for 2 to 6 hosts with cross-host footholds.
-- [ ] Reference remediation composed automatically from the plugins a fleet uses.
-- [ ] Implement the external service app import behind the seam, if we decide to reuse apps from the other project.
+- [x] Noise catalogue: legitimate maintenance jobs, public key inventory entries and locked audit accounts.
+- [x] Deterministic service topologies with 2 to 6 hosts and provisioned service dependencies.
+- [x] Verify plugin-composed reference remediation and single-step ablation with inert findings on multiple hosts.
+- [x] Verify that generated 2–6 host fleets have no outbound route.
+- [ ] Cross-host scenarios from the planned foothold catalogue.
+- [ ] Pass the full admission suite for every plugin across a seed range on rungs 1 to 3, with at least 90% of generated seeds admitted on each rung.
 
-Exit test: every plugin passes all admission gates on rungs 1 to 3 over a seed range; at least 90% of generated seeds are admitted on each rung.
+Build service apps in the Siege repository. The Phase 0 import seam is available for future use.
+
+Rung 3 admission depends on the active playbook scheduled in Phase 2.
+
+Docker tests cover PostgreSQL backup and restore, the API, CI, the web apps, and a six-host service
+graph with legitimate fixtures. [Database](tests/test_db_service.py), [API](tests/test_api_service.py),
+[CI](tests/test_ci_service.py), [web apps](tests/test_web_variants.py),
+[six-host integration](tests/test_phase1_topology.py).
+
+In-memory tests verify multi-host reference remediation with inert findings. Omitting any one
+required step yields reward 0. [Verifier tests](tests/test_verifier_reentry.py).
+
+The no-outbound gate passed on seeds 1–6 with 2, 3, 4, 5, 6 and 6 hosts respectively, covering all
+seven implemented services. The runs used rung 1 settings with the host count overridden and
+started no episodes. [No-outbound gate](src/siege/gates/checks/no_outbound_route.py).
 
 ### Phase 2 — Live attacker and rung 4
 

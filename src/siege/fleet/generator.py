@@ -5,10 +5,11 @@
 order, and never consults `hash()`, set ordering, the clock or uuid, so the same inputs always
 give a byte-identical spec. Only `implemented` plugins are eligible.
 
-Selection rules (Phase 0; Phase 1 widens them):
+Selection rules:
 
 - One bastion host plus one host per distinct non-bastion service; hosts are named after their
   service's role (`web`, `api`, ...), with `-2`, `-3` suffixes on collisions.
+- Service dependencies must be present in the layout and are bound in dependency order.
 - One entry, on a host running a service in its `applies_to_services`.
 - Footholds are distinct plugins, all on the entry's host, each requiring only capabilities
   the entry's session grants (`grants_capabilities` intersected with the service's
@@ -23,7 +24,9 @@ import hashlib
 import random
 from dataclasses import dataclass
 from functools import cache
+from graphlib import CycleError, TopologicalSorter
 from importlib import resources
+from itertools import combinations
 from pathlib import Path
 from string import Template
 
@@ -32,6 +35,7 @@ from pydantic import Field, model_validator
 
 from siege._model import FrozenModel
 from siege.catalog.partition import CataloguePartition
+from siege.catalog.protocols import ServiceDependencies
 from siege.catalog.registry import BASTION_ROLE, Catalog
 from siege.fleet.spec import (
     IMPLEMENTED_GOALS,
@@ -44,6 +48,7 @@ from siege.fleet.spec import (
     HostSpec,
     NoiseSpec,
 )
+from siege.fleet.topology import provision_order
 from siege.rungs import BriefPolicy, RungConfig
 
 __all__ = [
@@ -120,10 +125,32 @@ class _EntryOption:
 
 @dataclass(frozen=True)
 class _Plan:
-    bastions: tuple[str, ...]
-    apps: tuple[str, ...]
     entry_options: tuple[_EntryOption, ...]
     playbooks: tuple[str, ...]
+    layouts: dict[tuple[str, str], dict[int, list[tuple[str, ...]]]]
+
+
+def _layouts(
+    bastion: str,
+    entry_service: str,
+    apps: tuple[str, ...],
+    requirements: dict[str, tuple[str, ...]],
+    rung: RungConfig,
+) -> dict[int, list[tuple[str, ...]]]:
+    others = tuple(app for app in apps if app != entry_service)
+    layouts: dict[int, list[tuple[str, ...]]] = {}
+    for size in range(rung.hosts.min, min(rung.hosts.max, 1 + len(apps)) + 1):
+        for extras in combinations(others, size - 2):
+            selected = (bastion, entry_service, *extras)
+            if any(dep not in selected for service in selected for dep in requirements[service]):
+                continue
+            graph = {service: requirements[service] for service in selected}
+            try:
+                TopologicalSorter(graph).prepare()
+            except CycleError:
+                continue
+            layouts.setdefault(size, []).append(tuple(sorted((entry_service, *extras))))
+    return layouts
 
 
 def _plan(rung: RungConfig, catalog: Catalog) -> _Plan:
@@ -169,6 +196,16 @@ def _plan(rung: RungConfig, catalog: Catalog) -> _Plan:
             f"{_planned(catalog.footholds.planned_ids())}"
         )
 
+    requirements = {service: services.spec(service).requires_services for service in implemented}
+    layouts = {
+        (bastion, entry_service): _layouts(bastion, entry_service, apps, requirements, rung)
+        for bastion in bastions
+        for entry_service in sorted({option.service for option in options})
+    }
+    layouts = {key: possible for key, possible in layouts.items() if possible}
+    if bastions and options and max_hosts >= rung.hosts.min and not layouts:
+        gaps.append("no topology in the host count range satisfies the service dependencies")
+
     provided = {cap for s in implemented for cap in services.spec(s).provides}
     noise_ok = [
         n
@@ -197,7 +234,7 @@ def _plan(rung: RungConfig, catalog: Catalog) -> _Plan:
         raise CatalogueTooSmallError(
             f"catalogue cannot satisfy rung {rung.id} ({rung.name}):\n- " + "\n- ".join(gaps)
         )
-    return _Plan(bastions, apps, tuple(options), playbooks)
+    return _Plan(tuple(options), playbooks, layouts)
 
 
 def _planned(ids: list[str]) -> str:
@@ -238,11 +275,12 @@ def generate_fleet(
     services = catalog.services
 
     # Hosts.
-    bastion = rng.choice(plan.bastions)
-    option = rng.choice(plan.entry_options)
-    n_hosts = rng.randint(rung.hosts.min, min(rung.hosts.max, 1 + len(plan.apps)))
-    others = [s for s in plan.apps if s != option.service]
-    chosen_apps = sorted([option.service, *rng.sample(others, n_hosts - 2)])
+    bastion = rng.choice(sorted({name for name, _ in plan.layouts}))
+    options = [opt for opt in plan.entry_options if (bastion, opt.service) in plan.layouts]
+    option = rng.choice(options)
+    layouts = plan.layouts[bastion, option.service]
+    choices = layouts[rng.choice(sorted(layouts))]
+    chosen_apps = choices[0] if len(choices) == 1 else rng.choice(choices)
     roles = [(s, services.spec(s).role or s) for s in [bastion, *chosen_apps]]
     hosts = tuple(
         HostSpec(
@@ -253,6 +291,17 @@ def generate_fleet(
         )
         for name, service, role in sorted(_host_names(roles))
     )
+    by_service = {host.service: host for host in hosts}
+    for host in provision_order(hosts, services):
+        required = services.spec(host.service).requires_services
+        if not required:
+            continue
+        plugin = services.plugin(host.service)
+        if not isinstance(plugin, ServiceDependencies):
+            raise TypeError(f"service {host.service} declares dependencies but cannot bind them")
+        bindings = plugin.bind_dependencies(host, {dep: by_service[dep] for dep in required})
+        by_service[host.service] = host.model_copy(update={"params": bindings})
+    hosts = tuple(by_service[host.service] for host in hosts)
     entry_host = next(h for h in hosts if h.service == option.service)
 
     # Entry and footholds.

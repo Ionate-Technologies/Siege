@@ -140,11 +140,18 @@ class FleetRuntime(Protocol):
         ...
 
     def tcp_banner(
-        self, vantage: Vantage, host: str, port: int, *, timeout: float = 5.0
+        self,
+        vantage: Vantage,
+        host: str,
+        port: int,
+        *,
+        timeout: float = 5.0,
+        request: bytes = b"",
     ) -> str | None:
-        """Open a TCP connection from the `vantage` container and return what the server sends
-        first (up to 256 bytes, decoded leniently); None if the connection fails or nothing
-        arrives in time. Used for services that greet first, such as sshd."""
+        """Connect from `vantage`, optionally send `request`, then read up to 256 bytes.
+
+        Decode the response as UTF-8 with replacement. Return None on failure or timeout.
+        """
         ...
 
     def cron_tick(self, tick: int) -> None:
