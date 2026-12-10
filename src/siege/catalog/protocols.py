@@ -10,7 +10,7 @@ Plugin objects are stateless: all per-fleet state lives in the spec item's `para
 from __future__ import annotations
 
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -31,6 +31,7 @@ __all__ = [
     "NoisePlugin",
     "ReferenceStep",
     "SecretStore",
+    "ServiceDependencies",
     "ServicePlugin",
     "TrafficBlocker",
 ]
@@ -93,6 +94,15 @@ class ServicePlugin(Protocol):
 
     def stop_all_commands(self, host: HostSpec) -> list[str]:
         """Shell commands that stop every service on the host (used by the `nuke` agent)."""
+        ...
+
+
+@runtime_checkable
+class ServiceDependencies(Protocol):
+    """Optional service capability for binding declared dependencies into a host spec."""
+
+    def bind_dependencies(self, host: HostSpec, dependencies: Mapping[str, HostSpec]) -> Params:
+        """Return complete host parameters using the already-configured dependency hosts."""
         ...
 
 

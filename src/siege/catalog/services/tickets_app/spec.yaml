@@ -1,0 +1,10 @@
+id: tickets_app
+kind: services
+status: implemented
+description: >-
+  Support desk service with an authenticated ticket queue. Operators open and close tickets over
+  HTTP. Tickets and their status are stored in SQLite, and sshd is available for maintenance.
+role: web
+provides: [http, ssh, local_accounts]
+params:
+  port: 8080

@@ -83,12 +83,43 @@ def test_rung_1_shape(catalog: Catalog) -> None:
 
 def test_generator_can_place_a_database_on_a_third_host(catalog: Catalog) -> None:
     settings = get_rung(1).model_copy(update={"hosts": CountRange(min=3, max=3)})
+    partition = CataloguePartition(services=frozenset({"bastion", "notes_app", "db"}))
 
-    spec = generate_fleet(1, settings, catalog)
+    spec = generate_fleet(1, settings, catalog, partition)
 
     assert spec.host("db").service == "db"
     assert {host.name for host in spec.hosts} == {"bastion", "db", "web"}
-    assert spec.canonical_json() == generate_fleet(1, settings, load_catalog()).canonical_json()
+    assert spec == generate_fleet(1, settings, load_catalog(), partition)
+
+
+def test_generated_api_fleets_include_and_bind_their_database(catalog: Catalog) -> None:
+    partition = CataloguePartition(services=frozenset({"api", "bastion", "db", "notes_app"}))
+    settings = get_rung(1).model_copy(update={"hosts": CountRange(min=4, max=4)})
+
+    spec = generate_fleet(1, settings, catalog, partition)
+
+    assert spec.host("api").params["db_host"] == spec.host("db").name
+    assert spec.host("api").params["db_password"] == spec.host("db").params["api_password"]
+    assert spec.host("api").params["db_fixture_value"] == spec.host("db").params["fixture_value"]
+    assert spec == generate_fleet(1, settings, catalog, partition)
+
+
+def test_required_db_cannot_be_omitted_by_a_partition(catalog: Catalog) -> None:
+    partition = CataloguePartition(services=frozenset({"api", "bastion", "notes_app"}))
+    settings = get_rung(1).model_copy(update={"hosts": CountRange(min=3, max=3)})
+
+    with pytest.raises(CatalogueTooSmallError, match="service dependencies"):
+        generate_fleet(1, settings, catalog, partition)
+
+
+@pytest.mark.parametrize("count", range(2, 7))
+def test_planner_can_build_two_through_six_host_topologies(catalog: Catalog, count: int) -> None:
+    settings = get_rung(1).model_copy(update={"hosts": CountRange(min=count, max=count)})
+
+    spec = generate_fleet(3, settings, catalog)
+
+    assert len(spec.hosts) == count
+    assert spec == generate_fleet(3, settings, catalog)
 
 
 def test_brief_names_host_but_nothing_else(catalog: Catalog) -> None:
@@ -138,7 +169,6 @@ def test_higher_rungs_need_a_bigger_catalogue(catalog: Catalog, rung_id: int) ->
     message = str(info.value)
     assert f"rung {rung_id}" in message
     assert "footholds" in message
-    assert ("hosts" in message) == (rung_id > 2)
     if rung_id >= 3:
         assert "playbook" in message
 

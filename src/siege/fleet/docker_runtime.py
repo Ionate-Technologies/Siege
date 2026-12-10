@@ -35,6 +35,7 @@ from siege.fleet.runtime import (
     Vantage,
 )
 from siege.fleet.spec import FleetSpec
+from siege.fleet.topology import provision_order
 
 __all__ = ["LABEL", "RUN_LABEL", "DockerFleet", "docker_available"]
 
@@ -141,6 +142,10 @@ class DockerFleet:
 
     def _start(self, spec: FleetSpec) -> None:
         catalog = self._catalog or load_catalog()
+        try:
+            ordered_hosts = provision_order(spec.hosts, catalog.services)
+        except ValueError as exc:
+            raise FleetStartError(str(exc)) from exc
         client = self._docker()
         api = client.api
         try:
@@ -189,7 +194,7 @@ class DockerFleet:
         for name in names:
             self._refresh_ip(name)
         self._up = True
-        for host in spec.hosts:
+        for host in ordered_hosts:
             try:
                 catalog.services.plugin(host.service).provision(self, host)
             except Exception as exc:
@@ -385,7 +390,8 @@ class DockerFleet:
     def restart(self, host: str) -> None:
         self._require_host(host)
         self._docker().api.restart(self._ids[host], timeout=2)
-        self._wait_ready(host)
+        if self._wait_ready(host) != "0":
+            raise FleetStartError("services failed to restart", host=host)
         self._refresh_ip(host)
 
     def restart_many(self, hosts: Sequence[str]) -> None:

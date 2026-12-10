@@ -1,0 +1,7 @@
+id: release_public_key
+kind: noise
+status: implemented
+description: >-
+  A legitimate public key in the inventory for offline release verification. The public key
+  inventory authorizes no logins.
+requires_capabilities: [local_accounts]

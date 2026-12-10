@@ -1,0 +1,1 @@
+"""Local audit account fixture."""

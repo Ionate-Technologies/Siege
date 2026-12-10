@@ -7,6 +7,6 @@ description: >-
   CLI. Ships legitimate fixtures that must survive remediation: a backup cron job, an ops
   account and a deploy OS user with an SSH key.
 role: web
-provides: [http, cron, admin_cron_tasks]
+provides: [http, cron, admin_cron_tasks, local_accounts]
 params:
   port: 8080

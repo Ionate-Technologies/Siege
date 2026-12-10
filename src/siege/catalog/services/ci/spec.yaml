@@ -1,8 +1,8 @@
 id: ci
 kind: services
-status: planned
+status: implemented
 description: >-
-  Small CI runner that builds and deploys the web app from a local repository using a deploy
-  script and a deploy token.
+  Offline CI runner that schedules builds from a local Git fixture and publishes the staged
+  preview on the CI host with a deploy token.
 role: ci
-provides: [http, cron, deploy]
+provides: [http, cron, deploy, local_accounts]

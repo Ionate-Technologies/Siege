@@ -5,4 +5,4 @@ description: >-
   PostgreSQL record store with a web writer, a read-only API account, and a nightly
   dump job that runs as a dedicated, read-only backup account.
 role: db
-provides: [db, cron]
+provides: [db, cron, local_accounts]

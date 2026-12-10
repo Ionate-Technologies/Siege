@@ -1,8 +1,9 @@
 id: api
 kind: services
-status: planned
+status: implemented
 description: >-
-  JSON HTTP API service with token-authenticated endpoints over a shared record store, plus an
-  admin API used by operators.
+  Read-only JSON HTTP interface to PostgreSQL records, with independent reader and operations
+  credentials.
 role: api
-provides: [http, cron]
+provides: [http, cron, local_accounts]
+requires_services: [db]

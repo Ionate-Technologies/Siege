@@ -13,6 +13,7 @@ from siege.catalog.protocols import (
     NoisePlugin,
     ReferenceStep,
     SecretStore,
+    ServiceDependencies,
     ServicePlugin,
 )
 from siege.catalog.registry import (
@@ -46,6 +47,7 @@ __all__ = [
     "ReferenceStep",
     "Registry",
     "SecretStore",
+    "ServiceDependencies",
     "ServicePlugin",
     "load_catalog",
 ]

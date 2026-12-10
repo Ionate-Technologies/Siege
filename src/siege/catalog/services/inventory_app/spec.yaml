@@ -1,0 +1,11 @@
+id: inventory_app
+kind: services
+status: implemented
+description: >-
+  Stockroom service with an authenticated inventory catalog. Operators register items and issue
+  units against on-hand stock over HTTP. Balances are stored in SQLite, and sshd is available
+  for maintenance.
+role: web
+provides: [http, ssh, local_accounts]
+params:
+  port: 8081

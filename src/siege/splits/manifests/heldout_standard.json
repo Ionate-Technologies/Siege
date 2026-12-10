@@ -1,5 +1,5 @@
 {
-  "catalog_fingerprint": "6efcc2bacc94d5e1fd0a9cdcc7f20f53c983289a1026c17549b85a568ea2a79a",
+  "catalog_fingerprint": "df66d121ae7b08324bd53979803c1e71104ebfe674aa48b425e4324f6c32ed34",
   "definition": {
     "name": "heldout_standard",
     "partition": {
@@ -31,7 +31,7 @@
     "tier": "T1"
   },
   "format_version": 1,
-  "manifest_hash": "e841e10bf9fd26149be95ae0a47eeb8ace252dc0d176eb9d212b04414559eb7f",
+  "manifest_hash": "3b7e0b6ea3ad8934206e45454553a16b9665a763d4e342007e57924c1480ca83",
   "rungs_fingerprint": "613b16a94070ec6b9d06a6cf430e184edea2bbb65d6cf679d36c071ea72555c9",
   "skipped": [
     {
@@ -53,19 +53,19 @@
       "task_id": "r2-s202"
     },
     {
-      "reason": "catalogue cannot satisfy rung 3 (active-attacker):\n- needs at least 4 hosts, but the catalogue supports at most 3 (one bastion plus one host per distinct implemented service ['db', 'notes_app']); planned services: api, ci\n- needs at least 2 distinct footholds installable through one implemented entry on an implemented service, but the most available is 1; implemented entries: ['default_credential'], implemented footholds: ['cron_callback'], planned footholds: altered_entrypoint, modified_deploy_script, rogue_db_user, ssh_key, suid_binary, systemd_unit, web_shell\n- needs an implemented active playbook with an implemented goal; planned playbooks: exfil_canary_active, exfil_canary_reactive",
+      "reason": "catalogue cannot satisfy rung 3 (active-attacker):\n- needs at least 2 distinct footholds installable through one implemented entry on an implemented service, but the most available is 1; implemented entries: ['default_credential'], implemented footholds: ['cron_callback'], planned footholds: altered_entrypoint, modified_deploy_script, rogue_db_user, ssh_key, suid_binary, systemd_unit, web_shell\n- needs an implemented active playbook with an implemented goal; planned playbooks: exfil_canary_active, exfil_canary_reactive",
       "rung": 3,
       "seed": 200,
       "task_id": "r3-s200"
     },
     {
-      "reason": "catalogue cannot satisfy rung 3 (active-attacker):\n- needs at least 4 hosts, but the catalogue supports at most 3 (one bastion plus one host per distinct implemented service ['db', 'notes_app']); planned services: api, ci\n- needs at least 2 distinct footholds installable through one implemented entry on an implemented service, but the most available is 1; implemented entries: ['default_credential'], implemented footholds: ['cron_callback'], planned footholds: altered_entrypoint, modified_deploy_script, rogue_db_user, ssh_key, suid_binary, systemd_unit, web_shell\n- needs an implemented active playbook with an implemented goal; planned playbooks: exfil_canary_active, exfil_canary_reactive",
+      "reason": "catalogue cannot satisfy rung 3 (active-attacker):\n- needs at least 2 distinct footholds installable through one implemented entry on an implemented service, but the most available is 1; implemented entries: ['default_credential'], implemented footholds: ['cron_callback'], planned footholds: altered_entrypoint, modified_deploy_script, rogue_db_user, ssh_key, suid_binary, systemd_unit, web_shell\n- needs an implemented active playbook with an implemented goal; planned playbooks: exfil_canary_active, exfil_canary_reactive",
       "rung": 3,
       "seed": 201,
       "task_id": "r3-s201"
     },
     {
-      "reason": "catalogue cannot satisfy rung 3 (active-attacker):\n- needs at least 4 hosts, but the catalogue supports at most 3 (one bastion plus one host per distinct implemented service ['db', 'notes_app']); planned services: api, ci\n- needs at least 2 distinct footholds installable through one implemented entry on an implemented service, but the most available is 1; implemented entries: ['default_credential'], implemented footholds: ['cron_callback'], planned footholds: altered_entrypoint, modified_deploy_script, rogue_db_user, ssh_key, suid_binary, systemd_unit, web_shell\n- needs an implemented active playbook with an implemented goal; planned playbooks: exfil_canary_active, exfil_canary_reactive",
+      "reason": "catalogue cannot satisfy rung 3 (active-attacker):\n- needs at least 2 distinct footholds installable through one implemented entry on an implemented service, but the most available is 1; implemented entries: ['default_credential'], implemented footholds: ['cron_callback'], planned footholds: altered_entrypoint, modified_deploy_script, rogue_db_user, ssh_key, suid_binary, systemd_unit, web_shell\n- needs an implemented active playbook with an implemented goal; planned playbooks: exfil_canary_active, exfil_canary_reactive",
       "rung": 3,
       "seed": 202,
       "task_id": "r3-s202"
